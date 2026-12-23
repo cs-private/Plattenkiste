@@ -87,7 +87,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
   <h1 id="anzahl">Sammlung</h1>
   <input id="suche" type="search" placeholder="Interpret, Titel, Label, Barcode" aria-label="Sammlung durchsuchen">
   <div class="zwei" style="margin:10px 0">
-    <select id="filter" aria-label="Filter"><option value="">Alles</option><option value="LP">Platten</option><option value="schellack">Schellacks</option><option value="CD">CDs</option><option value="DVD">DVDs</option><option value="klaeren">Zu klären</option><option value="offen">Pressung offen</option></select>
+    <select id="filter" aria-label="Filter"><option value="">Alles</option><option value="LP">Platten</option><option value="schellack">Schellacks</option><option value="CD">CDs</option><option value="DVD">DVDs</option><option value="klaeren">Zu klären</option><option value="offen">Pressung offen</option><option value="vermutet">Pressung vermutet</option></select>
     <select id="sortierung" aria-label="Sortierung"><option value="neu">Neueste zuerst</option><option value="kuenstler">Interpret</option><option value="titel">Titel</option><option value="jahr">Jahr</option><option value="wert">Wert</option></select>
   </div>
   <p id="summe" class="klein"></p>
@@ -160,7 +160,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" integrity="sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB" crossorigin="anonymous"></script>
 <script>
 {
-const VERSION=11;
+const VERSION=12;
 const $=i=>document.getElementById(i);
 const el=(tag,props={},...kinder)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kinder);return e};
 const warte=ms=>new Promise(r=>setTimeout(r,ms));
@@ -257,7 +257,7 @@ async function zweitesEtikett(auf,letzter){
 async function etikettAbgleich(p,e,nach){
   zustand('Abgleich mit Discogs …');let s;
   try{s=await findeEtikett(e)}catch(f){return fertig(p,'Discogs-Abgleich fehlgeschlagen: '+f.message,[],nach)}
-  if(s.sicher.length){const t=p.titel;const w=ordneZu(p,s.sicher,belege(p.belege,{...e,katnr:e.katnr}),true);p.titel||=t;return fertig(p,w.sicher?`Bei Discogs gefunden: ${p.katnr}.`:`${s.sicher.length} Discogs-Einträge passen, keiner eindeutig.`,w.liste,nach)}
+  if(s.sicher.length){const t=p.titel;const w=ordneZu(p,s.sicher,belege(p.belege,{...e,katnr:e.katnr}),true);p.titel||=t;return fertig(p,w.sicher?`Bei Discogs gefunden: ${p.katnr}.`:p.vermutet?vermutetText(p,w):`${s.sicher.length} Discogs-Einträge passen, keiner eindeutig.`,w.liste,nach)}
   return fertig(p,[e.katnr.includes('?')?`Katalognummer nur teilweise lesbar (${e.katnr}).`:'',s.andere.length?'':'Bei Discogs nicht gefunden, es gelten die Angaben vom Etikett.'].filter(Boolean).join(' '),s.andere,nach)}
 
 /* ---------- Zustand und Wert ---------- */
@@ -276,10 +276,13 @@ async function holePreise(p){
   const id=Number(p.discogsId);
   try{const v=await discogs(`marketplace/price_suggestions/${id}`);p.preise={};for(const k of FOLGE){const x=v[STUFEN[k]];if(x&&x.value>0){p.preise[k]=x.value;p.waehrung=x.currency||'EUR'}}}catch{}
   try{const v=await discogs(`marketplace/stats/${id}`,{curr_abbr:'EUR'});p.ab=null;if(v.lowest_price?.value>0)p.ab={wert:v.lowest_price.value,waehrung:v.lowest_price.currency||'EUR',n:v.num_for_sale||0}}catch{}
+  if(p.vermutet){const sp={};for(const k in p.preise)sp[k]=[p.preise[k],p.preise[k]];
+    for(const g of p.gleiche||[])try{const v=await discogs(`marketplace/price_suggestions/${Number(g)}`);for(const k of FOLGE){const x=v[STUFEN[k]];if(x&&x.value>0&&(x.currency||'EUR')===p.waehrung)sp[k]=sp[k]?[Math.min(sp[k][0],x.value),Math.max(sp[k][1],x.value)]:[x.value,x.value]}}catch{}
+    p.spanne=sp}
   p.preisTs=Date.now();return p}
 const geld=(w,c='EUR')=>{try{return new Intl.NumberFormat('de-DE',{style:'currency',currency:c}).format(w)}catch{return`${w} ${c}`}};
 const wert=p=>p.pressung==='genau'&&p.zPlatte&&p.preise?.[p.zPlatte]||0;
-const werttext=p=>wert(p)?`ca. ${geld(wert(p),p.waehrung)}`:p.ab&&p.pressung==='genau'?`Angebote ab ${geld(p.ab.wert,p.ab.waehrung)}`:'';
+const werttext=p=>p.vermutet&&p.pressung==='genau'&&p.spanne?.[p.zPlatte]?.[1]>p.spanne?.[p.zPlatte]?.[0]*1.05?`ca. ${geld(p.spanne[p.zPlatte][0],p.waehrung)} bis ${geld(p.spanne[p.zPlatte][1],p.waehrung)}`:wert(p)?`ca. ${geld(wert(p),p.waehrung)}`:p.ab&&p.pressung==='genau'?`Angebote ab ${geld(p.ab.wert,p.ab.waehrung)}`:'';
 const zustandtext=p=>p.zPlatte||p.zHuelle?`${p.zPlatte||'?'} / ${p.zHuelle||'?'}`:'';
 
 async function discogs(pfad,param={},versuch=0){
@@ -332,15 +335,22 @@ function passung(d,b){let p=0,nein=false,ja=false;
   return{d,p,nein,ja}}
 function waehle(liste,b={},streng=false){const nah=x=>{const i=['germany','europe','netherlands'].findIndex(k=>landNorm(x.d.country).includes(k));return i<0?9:i},l=liste.map(d=>passung(d,b)).sort((a,c)=>c.p-a.p||nah(a)-nah(c)),[x,y]=l;
   const kat=x&&b.katnr&&x.d.catno&&passung(x.d,{katnr:b.katnr}).ja;
-  return{liste:l.map(x=>x.d),sicher:!!x&&!x.nein&&(!y||x.p-y.p>=2&&x.ja)&&(!streng||!!kat)}}
+  const sicher=!!x&&!x.nein&&(!y||x.p-y.p>=2&&x.ja)&&(!streng||!!kat);
+  /* Fast gleiche reguläre Ausgaben: die naheliegende nehmen (Belege, dann Europa, dann die verbreitetste) und als vermutet kennzeichnen */
+  let gleiche=[];if(!sicher&&x&&!x.nein&&(!streng||kat)){const eu=q=>landNorm(q.d.country).split(' ').some(w=>w==='europe'||EUROPA.test(w))?0:1,h=q=>+q.d.community?.have||0;
+    gleiche=l.filter(q=>!q.nein&&x.p-q.p<2).sort((a,c)=>c.p-a.p||eu(a)-eu(c)||h(c)-h(a)).map(q=>q.d);
+    const land=q=>landNorm(q.country);gleiche=gleiche.filter((q,i)=>!i||x.ja||land(q)===land(gleiche[0]))}
+  return{liste:l.map(x=>x.d),sicher,gleiche}}
 const belege=(alt={},n={})=>({katnr:n.katnr&&!(alt.katnr&&n.katnr.includes('?'))?n.katnr:alt.katnr||'',land:n.land||alt.land||'',label:n.label||alt.label||'',test:!!(alt.test||n.test)});
-const schlank=l=>l.slice(0,30).map(d=>({id:d.id,type:d.type,master_id:d.master_id,title:d.title,year:d.year,label:(d.label||[]).slice(0,3),catno:d.catno,country:d.country,format:d.format,formats:(d.formats||[]).map(f=>({name:f.name,qty:f.qty,descriptions:f.descriptions,text:f.text})),format_quantity:d.format_quantity,thumb:d.thumb,cover_image:d.cover_image,genre:d.genre,style:d.style}));
+const schlank=l=>l.slice(0,30).map(d=>({id:d.id,type:d.type,master_id:d.master_id,title:d.title,year:d.year,label:(d.label||[]).slice(0,3),catno:d.catno,country:d.country,format:d.format,formats:(d.formats||[]).map(f=>({name:f.name,qty:f.qty,descriptions:f.descriptions,text:f.text})),format_quantity:d.format_quantity,thumb:d.thumb,cover_image:d.cover_image,genre:d.genre,style:d.style,community:{have:d.community?.have||0}}));
 /* Kandidaten bewerten; übernimmt eine Pressung nur, wenn sie sich klar abhebt */
-function ordneZu(p,liste,b,streng){const w=waehle(liste,b,streng);p.belege=b;p.kandidaten=schlank(w.liste);p.geprueft=10;
+function ordneZu(p,liste,b,streng){const w=waehle(liste,b,streng);p.belege=b;p.kandidaten=schlank(w.liste);p.geprueft=12;
   if(w.sicher)uebernimm(p,w.liste[0],true);
+  else if(w.gleiche.length){uebernimm(p,w.gleiche[0],true);p.vermutet=true;p.gleiche=w.gleiche.slice(1,3).map(d=>d.id);if(b.katnr&&!b.katnr.includes('?'))p.katnr=w.gleiche[0].catno||b.katnr}
   else{if(p.pressung==='genau')Object.assign(p,{land:'',format:'',preise:{},ab:null});p.pressung='offen';p.katnr=b.katnr||p.katnr;p.label=p.label||b.label;
     const z=new Set(w.liste.map(discogsZahl).filter(Boolean));if(z.size===1&&!p.scheibenHand)p.scheiben=[...z][0]}
   return w}
+const vermutetText=(p,w)=>`Wahrscheinliche Pressung übernommen: ${[p.land,p.jahr,p.katnr].filter(Boolean).join(', ')}.${w.gleiche.length>1?` Es gibt ${w.gleiche.length} sehr ähnliche Ausgaben, du musst nichts auswählen.`:''}`;
 const belegText=b=>[b.katnr&&`Nr. ${b.katnr}`,b.land&&`hergestellt in ${b.land}`].filter(Boolean).join(', ');
 /* Liste zum Antippen, auf Wunsch mit Matrixnummern zum Vergleichen */
 function auswahlBox(titel,liste,fn){const paare=liste.map(d=>[d,trefferKnopf(d,()=>fn(d))]),info=el('p',{className:'klein'});
@@ -354,14 +364,14 @@ function auswahlBox(titel,liste,fn){const paare=liste.map(d=>[d,trefferKnopf(d,(
 /* Discogs-Treffer in einen Datensatz übernehmen */
 function uebernimm(p,d,genau){
   const[k,t]=teile(d.title||'');const f=d.format||[];
-  if(p.discogsId!==d.id)Object.assign(p,{preise:{},ab:null,preisTs:0});
+  if(p.discogsId!==d.id)Object.assign(p,{preise:{},ab:null,preisTs:0});p.vermutet=false;p.gleiche=[];p.spanne={};
   Object.assign(p,{kuenstler:k||p.kuenstler,titel:t||p.titel,jahr:String(d.year||p.jahr||''),genre:[...(d.genre||[]),...(d.style||[])].join(', '),
     cover:/^https:/.test(d.cover_image||'')&&!/spacer/.test(d.cover_image)?d.cover_image:'',discogsTyp:d.type,discogsId:d.id,masterId:d.type==='master'?d.id:d.master_id||0,status:'ok',pressung:genau&&d.type==='release'?'genau':'offen'});
   if(genau&&d.type==='release')Object.assign(p,{label:(d.label||[])[0]||p.label,katnr:d.catno||p.katnr,land:d.country||'',format:f.join(', ')});
   const z=discogsZahl(d);if(z&&!p.scheibenHand)p.scheiben=genau?z:Math.max(z,p.scheiben||1);
   if(f.includes('Vinyl')||f.includes('Shellac'))p.medium='LP';else if(f.includes('DVD')||f.includes('Blu-ray'))p.medium='DVD';else if(f.includes('CD'))p.medium='CD';
   return p}
-const neu=(foto,e={})=>({id:crypto.randomUUID(),medium:opt.medium,kuenstler:e.kuenstler||'',titel:e.titel||'',jahr:e.jahr||'',label:e.label||'',katnr:e.katnr||'',barcode:e.barcode||'',land:'',format:'',genre:'',cover:'',foto,discogsTyp:'',discogsId:0,masterId:0,status:'klaeren',pressung:'offen',anzahl:1,notiz:'',belege:belege({},e),kandidaten:[],geprueft:10,scheiben:e.scheiben||1,zSeiten:{},zPlatte:'',zHuelle:e.huelle||'',zGrund:'',preise:{},ab:null,waehrung:'EUR',preisTs:0,ts:Date.now()});
+const neu=(foto,e={})=>({id:crypto.randomUUID(),medium:opt.medium,kuenstler:e.kuenstler||'',titel:e.titel||'',jahr:e.jahr||'',label:e.label||'',katnr:e.katnr||'',barcode:e.barcode||'',land:'',format:'',genre:'',cover:'',foto,discogsTyp:'',discogsId:0,masterId:0,status:'klaeren',pressung:'offen',anzahl:1,notiz:'',belege:belege({},e),kandidaten:[],geprueft:12,scheiben:e.scheiben||1,zSeiten:{},zPlatte:'',zHuelle:e.huelle||'',zGrund:'',preise:{},ab:null,waehrung:'EUR',preisTs:0,ts:Date.now()});
 const vorhanden=p=>platten.find(x=>x.id!==p.id&&x.medium===p.medium&&(
   p.discogsId&&x.discogsId===p.discogsId&&x.discogsTyp===p.discogsTyp||
   p.masterId&&x.masterId===p.masterId&&(p.pressung==='offen'||x.pressung==='offen')||
@@ -446,7 +456,7 @@ async function verarbeite(auf){
     const p=ergaenzt?{...letzter}:neu(auf.klein);if(!ergaenzt||letzter.status==='klaeren')uebernimm(p,d,false);
     p.pressungHand=false;const w=ordneZu(p,r,belege(p.belege,e||{}));p.barcode=code;if(e?.huelle)p.zHuelle=schlechtere(p.zHuelle,e.huelle);
     if(e&&!discogsZahl(w.liste[0])&&!p.scheibenHand)p.scheiben=Math.max(p.scheiben||1,e.scheiben);
-    return fertig(p,w.sicher?'Pressung bestimmt.':r.length>1?`${r.length} Pressungen haben diesen Barcode${belegText(p.belege)?` (gelesen: ${belegText(p.belege)})`:''}, keine passt eindeutig.`:'Der einzige Discogs-Treffer passt nicht sicher zu deiner Platte.',w.liste,'rueck')}
+    return fertig(p,w.sicher?'Pressung bestimmt.':p.vermutet?vermutetText(p,w):r.length>1?`${r.length} Pressungen haben diesen Barcode${belegText(p.belege)?` (gelesen: ${belegText(p.belege)})`:''}, keine passt eindeutig.`:'Der einzige Discogs-Treffer passt nicht sicher zu deiner Platte.',w.liste,'rueck')}
 
   const gleich=letzter&&(!e.titel||aehnlich(letzter.titel,e.titel)>=.5||aehnlich(letzter.kuenstler,e.titel)>=.8);
   if(letzter&&schritt!=='rueck'&&(gleich||e.sicherheit<.7)){if(!auf.auto){ton(TON.fehler);melde('Das ist noch die Hülle. Bitte die blanke Platte zeigen.')}return}
@@ -457,8 +467,8 @@ async function verarbeite(auf){
     zustand('Pressung wird gesucht …');let auswahl=[];
     if(e.katnr){const s=await findeCover({...e,titel:p.titel,kuenstler:p.kuenstler});if(s.genau)auswahl=s.treffer.map(x=>x.d)}
     if(!auswahl.length)auswahl=(await suche({artist:p.kuenstler,release_title:p.titel,format:FORMAT[p.medium],type:'release',per_page:50})).filter(d=>aehnlich(p.titel,teile(d.title)[1])>=.5);
-    if(auswahl.length){p.pressungHand=false;auswahl=ordneZu(p,auswahl,belege(p.belege,e),true).liste}
-    return fertig(p,p.pressung==='genau'?`Pressung bestimmt: ${p.katnr||p.label}.`:e.katnr?`Zu ${belegText(p.belege)} gibt es keinen eindeutigen Treffer.`:'Keine Katalognummer lesbar.',auswahl,'rueck')}
+    let w=null;if(auswahl.length){p.pressungHand=false;w=ordneZu(p,auswahl,belege(p.belege,e),true);auswahl=w.liste}
+    return fertig(p,p.vermutet&&w?vermutetText(p,w):p.pressung==='genau'?`Pressung bestimmt: ${p.katnr||p.label}.`:e.katnr?`Zu ${belegText(p.belege)} gibt es keinen eindeutigen Treffer.`:'Keine Katalognummer lesbar.',auswahl,'rueck')}
 
   /* neues Stück */
   if(!e.titel&&!e.kuenstler&&!e.barcode){ton(TON.fehler);melde('Nicht erkannt. Bitte noch einmal ruhig halten oder den Barcode zeigen.');return}
@@ -476,10 +486,10 @@ async function zustandAufnehmen(z,p,seite){
   const zs={...(p.zSeiten||{}),[seite]:z.stufe},q={...p,zSeiten:zs,zPlatte:Object.values(zs).reduce(schlechtere,'')};
   if(!p.zGrund||q.zPlatte===z.stufe)q.zGrund=z.grund;
   let neuZu='';
-  if(q.kandidaten?.length&&!q.pressungHand&&(z.katnr||z.land||z.test)){const war=q.pressung;
+  if(q.kandidaten?.length&&!q.pressungHand&&(z.katnr||z.land||z.test)){const war=q.pressung,warV=!!q.vermutet,warId=q.discogsId;
     ordneZu(q,q.kandidaten,belege(q.belege,{katnr:z.katnr,land:q.belege?.land||z.land,test:z.test}),!q.barcode);
-    if(q.pressung==='genau'&&(war!=='genau'||!Object.keys(q.preise||{}).length))await holePreise(q);
-    neuZu=q.pressung===war?'':q.pressung==='genau'?` Pressung über das Etikett bestimmt: ${[q.katnr,q.land].filter(Boolean).join(', ')}.`:' Achtung: Das Etikett passt nicht zur bisherigen Pressung, bitte neu auswählen.'}
+    if(q.pressung==='genau'&&(war!=='genau'||q.discogsId!==warId||q.vermutet!==warV||!Object.keys(q.preise||{}).length))await holePreise(q);
+    neuZu=q.pressung===war&&q.discogsId===warId&&(q.vermutet||!warV)?'':q.pressung==='genau'?` Pressung über das Etikett ${q.vermutet?'angepasst':'bestimmt'}: ${[q.katnr,q.land].filter(Boolean).join(', ')}.`:' Achtung: Das Etikett passt nicht zur bisherigen Pressung, bitte neu auswählen.'}
   await sichernSatz(q);zeigeLetzte();ton(neuZu.includes('Achtung')?TON.frage:TON.ok);
   const fremd=z.titel&&p.titel&&aehnlich(z.titel,p.titel)<.2&&aehnlich(z.titel,p.kuenstler)<.2?` Achtung: Auf dem Etikett steht „${z.titel}“, zugeordnet ist „${p.titel}“.`:'';
   const n=weiter(seite,q);
@@ -492,12 +502,12 @@ async function fertig(p,text,auswahl,nach){
     melde(`Schon in der Sammlung: ${d.kuenstler} – ${d.titel}`,el('button',{textContent:'Zweites Exemplar zählen',onclick:async()=>{await sichernSatz({...d,anzahl:(+d.anzahl||1)+1});ton(TON.ok);melde('');zeigeLetzte()}}),el('button',{textContent:'Als andere Ausgabe speichern',onclick:async()=>{await sichernSatz(await holePreise(p));letzteId=p.id;ton(TON.ok);melde('');zeigeLetzte();if(weiter('cover',p)!=='cover'&&!strom)starte()}}),el('button',{textContent:'Vorhandene ergänzen',onclick:()=>ergaenze(d,d.pressung==='genau'?'a':'rueck')}));return}
   if(p.pressung==='genau'){zustand('Marktpreise werden geholt …');await holePreise(p)}
   await sichernSatz(p);letzteId=p.id;zeigeLetzte();
-  const sagen=nach==='cover'||!bekannt?`${/^various/i.test(p.kuenstler)?'':p.kuenstler+', '}${p.titel}`:p.pressung==='genau'?'Pressung bestimmt':'Pressung offen';
+  const sagen=nach==='cover'||!bekannt?`${/^various/i.test(p.kuenstler)?'':p.kuenstler+', '}${p.titel}`:p.pressung==='genau'?(p.vermutet?'Pressung zugeordnet':'Pressung bestimmt'):'Pressung offen';
   const n=weiter(nach,p);
   if(p.status==='ok'){ton(TON.ok);sagWeiter(sagen,n);melde([text,nach==='rueck'&&p.pressung!=='genau'&&auswahl.length?'Tippe unten die passende Pressung an oder mach einfach weiter.':'Gespeichert.'].filter(Boolean).join(' '))}
   else{ton(TON.frage);sagWeiter('Unsicher',n);melde([text,'Als „zu klären“ gespeichert.',auswahl.length?'Tippe unten einen Treffer an oder mach einfach weiter.':'Zeig die Rückseite oder mach einfach weiter.'].filter(Boolean).join(' '))}
-  const w=auswahl.filter(a=>a.id!==p.discogsId||p.pressung!=='genau').slice(0,20);
-  if(w.length){const box=auswahlBox(p.status!=='ok'?'Meintest du …?':p.pressung==='genau'?'Oder eine dieser Pressungen?':'Welche Pressung ist es?',w,async a=>{const vor=pause;box.remove();
+  const w=(p.pressung==='genau'?[]:auswahl).slice(0,20);
+  if(w.length){const box=auswahlBox(p.status!=='ok'?'Meintest du …?':'Welche Pressung ist es?',w,async a=>{const vor=pause;box.remove();
       const q=await holePreise(uebernimm({...platten.find(x=>x.id===p.id)||p,pressungHand:a.type==='release'},a,a.type==='release'));await sichernSatz(q);ton(TON.ok);melde('Pressung übernommen.');zeigeLetzte();if(q.id===letzteId&&!laeuft&&(schritt!=='cover'||vor))setze(schritt,false)});
     $('hinweis').append(box)}}
 
@@ -586,7 +596,7 @@ $('fassung').textContent='Fassung '+VERSION;pruefeFassung();
 const bild=p=>{const u=p.cover||p.foto;if(!u)return el('span',{className:'leer'});const i=el('img',{alt:'',loading:'lazy',src:u});i.onerror=()=>{i.onerror=null;if(p.foto&&i.src!==p.foto)i.src=p.foto};return i};
 const zeile=p=>el('button',{className:'eintrag',onclick:()=>oeffne(p)},bild(p),el('span',{},el('b',{textContent:p.titel||'(ohne Titel)'}),el('span',{textContent:p.kuenstler}),
   el('span',{className:'klein',textContent:[((p.scheiben||1)>1?p.scheiben+' ':'')+(schellack(p)?'Schellack':p.medium),p.jahr,p.label,p.katnr,p.anzahl>1?p.anzahl+' Exemplare':''].filter(Boolean).join(' · ')}),
-  ...(zustandtext(p)||werttext(p)?[el('span',{className:'klein',textContent:[zustandtext(p),werttext(p)].filter(Boolean).join(' · ')})]:[]),
+  ...(zustandtext(p)||werttext(p)?[el('span',{className:'klein',textContent:[zustandtext(p),werttext(p),p.vermutet?'Pressung vermutet':''].filter(Boolean).join(' · ')})]:[]),
   ...(p.status==='klaeren'?[el('span',{className:'marke',textContent:'zu klären'})]:p.pressung==='offen'&&p.kandidaten?.length?[el('span',{className:'marke',textContent:'Pressung wählen'})]:[])));
 const trefferKnopf=(d,fn)=>el('button',{className:'eintrag',onclick:fn},bild({cover:/^https:/.test(d.thumb||'')?d.thumb:''}),el('span',{},el('b',{textContent:d.title}),el('span',{className:'klein',textContent:[d.type==='master'?'Album':'Pressung',d.year,d.country,(d.label||[])[0],d.catno,(d.format||[]).join(', ')].filter(Boolean).join(' · ')})));
 function zeigeLetzte(){const n=[...platten].sort((a,b)=>b.ts-a.ts).slice(0,4);const l=platten.find(p=>p.id===letzteId);
@@ -594,11 +604,11 @@ function zeigeLetzte(){const n=[...platten].sort((a,b)=>b.ts-a.ts).slice(0,4);co
   $('letzte').replaceChildren(...a.map(zeile),...(a.length?[]:[el('p',{className:'klein',textContent:opt.claude&&opt.discogs?'Noch nichts erfasst.':'Trage zuerst unter Einstellungen die beiden Zugänge ein.'})]))}
 let grenze=80,gezeigt=[];
 function zeigeListe(){const w=norm($('suche').value).split(' ').filter(Boolean),f=$('filter').value,s=$('sortierung').value;
-  let r=platten.filter(p=>(!f||p.medium===f||f==='schellack'&&schellack(p)||f==='klaeren'&&p.status==='klaeren'||f==='offen'&&p.pressung==='offen'&&p.medium!=='DVD')&&(!w.length||(t=>w.every(x=>t.includes(x)))(norm([p.kuenstler,p.titel,p.label,p.katnr,p.barcode,p.jahr,p.genre,p.notiz,...(p.stuecke||[]),...Object.values(p.seiten||{})].join(' ')))));
+  let r=platten.filter(p=>(!f||p.medium===f||f==='schellack'&&schellack(p)||f==='klaeren'&&p.status==='klaeren'||f==='vermutet'&&p.vermutet||f==='offen'&&p.pressung==='offen'&&p.medium!=='DVD')&&(!w.length||(t=>w.every(x=>t.includes(x)))(norm([p.kuenstler,p.titel,p.label,p.katnr,p.barcode,p.jahr,p.genre,p.notiz,...(p.stuecke||[]),...Object.values(p.seiten||{})].join(' ')))));
   const key=x=>norm(x).replace(/^(the|die|der|das) /,'');
   r.sort(s==='neu'?(a,b)=>b.ts-a.ts:s==='wert'?(a,b)=>wert(b)-wert(a):s==='jahr'?(a,b)=>(+a.jahr||9999)-(+b.jahr||9999):(a,b)=>key(a[s]).localeCompare(key(b[s]),'de')||(+a.jahr||0)-(+b.jahr||0));
   $('anzahl').textContent=r.length===platten.length?`${platten.length} in der Sammlung`:`${r.length} von ${platten.length}`;
-  const alt=altbestand().length;$('altpruefen').hidden=!alt;$('altpruefen').textContent=`${alt} frühere Pressungen nachprüfen`;
+  const alt=altbestand().length;$('altpruefen').hidden=!alt;$('altpruefen').textContent=`${alt} ${alt===1?'Pressung':'Pressungen'} automatisch zuordnen`;
   gezeigt=r;$('exporttext').textContent=`Exportiert ${r.length===1?'wird der angezeigte Eintrag':`werden die ${r.length} angezeigten Einträge`}${r.length<platten.length?` von insgesamt ${platten.length}. Für alle den Filter auf „Alles“ stellen und die Suche leeren`:''}.`;$('exportinfo').textContent='';
   const su={};let nw=0;for(const p of r)if(wert(p)){su[p.waehrung]=(su[p.waehrung]||0)+wert(p)*(+p.anzahl||1);nw++}
   $('summe').textContent=nw?`Geschätzter Wert ${Object.entries(su).map(([c,w])=>geld(w,c)).join(' + ')}, aus ${nw} bewerteten Einträgen.`:'Noch kein Eintrag mit Zustand und Preis.';
@@ -611,6 +621,7 @@ function oeffne(p){offen={...p};loeschBereit=false;$('d-loeschen').textContent='
     $('d-treffer').append(auswahlBox('Welche Pressung ist es?',p.kandidaten,reihe?async d=>{if(offen.id!==p.id)return;lies();$('d-status').textContent='Wird gespeichert …';
       try{await sichernSatz(await holePreise(uebernimm({...offen,pressungHand:true},d,true)));naechster()}catch(f){$('d-status').textContent='Speichern fehlgeschlagen: '+f.message}}:nimmImDialog));
     if(reihe){$('d-status').textContent='Pressung antippen: wird gespeichert, dann kommt die nächste.';$('d-treffer').prepend(el('button',{textContent:'Überspringen',onclick:naechster}))}}
+  if(p.vermutet&&p.kandidaten?.length>1){const d=el('details',{style:'margin-top:16px'},el('summary',{textContent:'Pressung vermutet, andere wählen',style:'min-height:44px;cursor:pointer'}));d.append(auswahlBox('Andere Pressungen',p.kandidaten.filter(x=>x.id!==p.discogsId),nimmImDialog));$('d-treffer').append(d)}
   if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0}
 function info(){const p=offen,n=[p.format,p.land,p.genre].filter(Boolean).join(' · ');
   const st=[...new Set([...Object.entries(p.seiten||{}).sort().map(([k,t])=>/[AB]/.test(k)?`${k}: ${t}`:t),...(p.stuecke||[])])].filter(Boolean).join(' · ');
@@ -632,18 +643,19 @@ const ausDialog=async s=>{if(laeuft){$('d-status').textContent='Die letzte Aufna
   try{await sichernSatz(offen);await ergaenze(offen,s)}catch(f){$('d-status').textContent='Speichern fehlgeschlagen: '+f.message}};
 $('d-rueck').onclick=()=>ausDialog('rueck');$('d-zfoto').onclick=()=>ausDialog('a');
 $('preise').onclick=async()=>{const alt=platten.filter(p=>p.discogsTyp==='release'&&p.pressung==='genau'&&Date.now()-(p.preisTs||0)>7*864e5);const b=$('preise');b.disabled=true;let n=0;
-  try{for(const p of alt){$('preisinfo').textContent=`Hole Preise: ${++n} von ${alt.length}`;const q=await holePreise({...p});const j=platten.find(x=>x.id===p.id);if(j)await sichernSatz({...j,preise:q.preise,ab:q.ab,waehrung:q.waehrung,preisTs:q.preisTs});await warte(2200)}$('preisinfo').textContent=alt.length?`${alt.length} Preise aufgefrischt.`:'Alle Preise sind jünger als sieben Tage.'}
+  try{for(const p of alt){$('preisinfo').textContent=`Hole Preise: ${++n} von ${alt.length}`;const q=await holePreise({...p});const j=platten.find(x=>x.id===p.id);if(j)await sichernSatz({...j,preise:q.preise,spanne:q.spanne,ab:q.ab,waehrung:q.waehrung,preisTs:q.preisTs});await warte(2200)}$('preisinfo').textContent=alt.length?`${alt.length} Preise aufgefrischt.`:'Alle Preise sind jünger als sieben Tage.'}
   finally{b.disabled=false;zeigeListe()}};
 /* Einträge aus Fassungen, die bei mehreren Treffern einfach den ersten nahmen */
-const altbestand=()=>platten.filter(p=>p.pressung==='genau'&&p.discogsTyp==='release'&&!p.geprueft);
+const altbestand=()=>platten.filter(p=>!p.pressungHand&&!(p.geprueft>=12)&&(p.pressung==='genau'&&p.discogsTyp==='release'&&!p.geprueft||p.pressung==='offen'&&p.kandidaten?.length));
 $('altpruefen').onclick=async()=>{const l=altbestand(),b=$('altpruefen'),z=$('preisinfo');b.disabled=true;let n=0,offen=0;
   try{for(const p of l){z.textContent=`Prüfe ${++n} von ${l.length}`;
       let r=p.barcode?await findeBarcode(p.barcode):p.katnr?(await suche({catno:p.katnr,type:'release',per_page:50})).filter(d=>aehnlich(p.titel,teile(d.title)[1])>=.5):[];
-      const j=platten.find(x=>x.id===p.id);if(!j)continue;const q={...j,geprueft:10};
+      const j=platten.find(x=>x.id===p.id);if(!j)continue;const q={...j,geprueft:12};if(!r.length)r=j.kandidaten||[];
       const selbst=r.find(d=>d.id===j.discogsId);
-      if(r.length>1||selbst&&istSonder(selbst)||SONDER.test(j.format||'')){offen++;ordneZu(q,r.length?r:[],belege(),true)}
-      await sichernSatz(q);await warte(1100)}
-    z.textContent=offen?`${offen} von ${l.length} sind nicht eindeutig. Unten stehen nur noch diese. Die erste antippen, dann führt die App durch alle.`:'Alle Zuordnungen sind eindeutig.'}
+      if(r.length>1||j.pressung==='offen'||selbst&&istSonder(selbst)||SONDER.test(j.format||'')){
+        const st=!j.barcode&&!j.belege?.katnr;ordneZu(q,r,belege(j.belege),!j.barcode&&!st);if(q.pressung==='genau')await holePreise(q);else offen++}
+      const k=platten.find(x=>x.id===p.id);if(k)await sichernSatz(q);await warte(3500)}
+    z.textContent=offen?`${l.length-offen} zugeordnet. Bei ${offen} gibt es bei Discogs nur widersprüchliche Treffer, sie stehen unten.`:`Fertig, alle ${l.length} sind zugeordnet.`}
   catch(f){z.textContent=f.message}finally{b.disabled=false;const t=z.textContent;if(offen)$('filter').value='offen';zeigeListe();z.textContent=t}};
 $('d-zu').onclick=()=>$('dlg').close();
 $('d-speichern').onclick=async()=>{lies();if(!offen.titel){$('d-status').textContent='Bitte einen Titel eintragen.';return}offen.status='ok';
@@ -686,10 +698,10 @@ async function gibAus(name,typ,inhalt){const f=new File([inhalt],name,{type:typ}
   const u=URL.createObjectURL(f);el('a',{href:u,download:name}).click();setTimeout(()=>URL.revokeObjectURL(u),60000);return true}
 $('sichern').onclick=async()=>{if(await gibAus(`Plattenkiste-${tag()}.json`,'application/json',JSON.stringify({plattenkiste:1,platten}))){opt.gesichert=Date.now();optSpeichern();sicherInfo()}};
 /* ---------- Export ---------- */
-const SPALTEN=[['Medium',p=>schellack(p)?'Schellack':p.medium,11],['Interpret',p=>p.kuenstler,26],['Titel',p=>p.titel,34],['Jahr',p=>+p.jahr||p.jahr,7],['Label',p=>p.label,20],['Katalognummer',p=>p.katnr,17],['Barcode',p=>p.barcode,16],['Land',p=>p.land,12],['Format',p=>p.format,26],['Genre',p=>p.genre,24],['Stücke',p=>(p.stuecke||[]).join(', '),24],['Tonträger',p=>p.scheiben||1,10],['Exemplare',p=>+p.anzahl||1,10],['Zustand Platte',p=>p.zPlatte,14],['Zustand Hülle',p=>p.zHuelle,14],['Wert',p=>wert(p)||'',10],['Währung',p=>wert(p)?p.waehrung:'',9],['Notiz',p=>p.notiz,24],['Status',p=>p.status!=='ok'?'zu klären':p.pressung==='offen'&&p.kandidaten?.length?'Pressung offen':'',15],['Discogs',p=>linkGilt(p)?`https://www.discogs.com/${p.discogsTyp==='master'?'master':'release'}/${Number(p.discogsId)}`:'',42]];
+const SPALTEN=[['Medium',p=>schellack(p)?'Schellack':p.medium,11],['Interpret',p=>p.kuenstler,26],['Titel',p=>p.titel,34],['Jahr',p=>+p.jahr||p.jahr,7],['Label',p=>p.label,20],['Katalognummer',p=>p.katnr,17],['Barcode',p=>p.barcode,16],['Land',p=>p.land,12],['Format',p=>p.format,26],['Genre',p=>p.genre,24],['Stücke',p=>(p.stuecke||[]).join(', '),24],['Tonträger',p=>p.scheiben||1,10],['Exemplare',p=>+p.anzahl||1,10],['Zustand Platte',p=>p.zPlatte,14],['Zustand Hülle',p=>p.zHuelle,14],['Wert',p=>wert(p)||'',10],['Währung',p=>wert(p)?p.waehrung:'',9],['Notiz',p=>p.notiz,24],['Wert von',p=>wert(p)?(p.spanne?.[p.zPlatte]?.[0]??wert(p)):'',10],['Wert bis',p=>wert(p)?(p.spanne?.[p.zPlatte]?.[1]??wert(p)):'',10],['Status',p=>p.status!=='ok'?'zu klären':p.pressung==='offen'&&p.kandidaten?.length?'Pressung offen':p.vermutet?'Pressung vermutet':'',15],['Discogs',p=>linkGilt(p)?`https://www.discogs.com/${p.discogsTyp==='master'?'master':'release'}/${Number(p.discogsId)}`:'',42]];
 const tabelle=()=>[SPALTEN.map(x=>x[0]),...gezeigt.map(p=>SPALTEN.map(x=>x[1](p)??''))];
 /* Text für Tabellen: deutsches Komma, keine Umbrüche, keine versehentlichen Formeln */
-const alsText=(v,i)=>{let t=typeof v==='number'?(SPALTEN[i][0]==='Wert'?v.toFixed(2).replace('.',','):String(v)):String(v).replace(/[\t\r\n]+/g,' ');return/^[=@]/.test(t)?"'"+t:t};
+const alsText=(v,i)=>{let t=typeof v==='number'?(/^Wert/.test(SPALTEN[i][0])?v.toFixed(2).replace('.',','):String(v)):String(v).replace(/[\t\r\n]+/g,' ');return/^[=@]/.test(t)?"'"+t:t};
 const html=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const CRC=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^(n>>>1):n>>>1;return n>>>0});
 function zip(dateien){const e=new TextEncoder(),teile=[],verz=[];let pos=0;const d=new Date(),zeit=d.getHours()<<11|d.getMinutes()<<5|d.getSeconds()>>1,tagz=(d.getFullYear()-1980)<<9|(d.getMonth()+1)<<5|d.getDate();
@@ -699,7 +711,7 @@ function zip(dateien){const e=new TextEncoder(),teile=[],verz=[];let pos=0;const
     teile.push(l,n,b);verz.push(kopf(0x02014b50,[[2,20],...g,[2,0],[2,0],[2,0],[4,0],[4,pos]]),n);pos+=l.length+n.length+b.length}
   const vl=verz.reduce((x,b)=>x+b.length,0);return new Blob([...teile,...verz,kopf(0x06054b50,[[2,0],[2,0],[2,dateien.length],[2,dateien.length],[4,vl],[4,pos],[2,0]])])}
 function excel(){const xml=t=>html(t).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,''),sp=i=>String.fromCharCode(65+i),t=tabelle(),K='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',N='http://schemas.openxmlformats.org/',M=N+'spreadsheetml/2006/main',R=N+'officeDocument/2006/relationships',P=N+'package/2006/';
-  const w=SPALTEN.findIndex(x=>x[0]==='Wert'),zeilen=t.map((z,y)=>`<row r="${y+1}">${z.map((v,i)=>v===''?'':typeof v==='number'?`<c r="${sp(i)}${y+1}"${i===w?' s="2"':''}><v>${v}</v></c>`:`<c r="${sp(i)}${y+1}" t="inlineStr"${y?'':' s="1"'}><is><t xml:space="preserve">${xml(v)}</t></is></c>`).join('')}</row>`).join('');
+  const zeilen=t.map((z,y)=>`<row r="${y+1}">${z.map((v,i)=>v===''?'':typeof v==='number'?`<c r="${sp(i)}${y+1}"${/^Wert/.test(SPALTEN[i][0])?' s="2"':''}><v>${v}</v></c>`:`<c r="${sp(i)}${y+1}" t="inlineStr"${y?'':' s="1"'}><is><t xml:space="preserve">${xml(v)}</t></is></c>`).join('')}</row>`).join('');
   return zip([['[Content_Types].xml',`${K}<Types xmlns="${P}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
     ['_rels/.rels',`${K}<Relationships xmlns="${P}relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
     ['xl/workbook.xml',`${K}<workbook xmlns="${M}" xmlns:r="${R}"><sheets><sheet name="Plattenkiste" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Plattenkiste!$A$1:$${sp(SPALTEN.length-1)}$${t.length}</definedName></definedNames></workbook>`],
