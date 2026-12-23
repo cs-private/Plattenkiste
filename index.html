@@ -8,7 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Plattenkiste">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src https: data: blob:; media-src blob: mediastream:; connect-src https://api.anthropic.com https://api.discogs.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src https: data: blob:; media-src blob: mediastream:; connect-src 'self' https://api.anthropic.com https://api.discogs.com; base-uri 'none'; form-action 'none'">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#161616,#f2f2f0);--mut:light-dark(#5c5c5c,#a9a9a5);--line:light-dark(#dcdcd8,#343432);--feld:light-dark(#f3f3f1,#212120);--gelb:#ffd400;--rot:light-dark(#b3201a,#ff8a80)}
 *{box-sizing:border-box;min-width:0}
@@ -58,6 +58,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
 </head>
 <body>
 
+<div id="neu" hidden style="background:var(--gelb);color:#161616;padding:calc(10px + env(safe-area-inset-top)) 14px 10px"><button id="neuladen" style="width:100%;background:#161616;color:#fff">Neue Fassung verfügbar: jetzt laden</button></div>
 <section id="s-scan">
   <div class="wahl" id="medien" role="group" aria-label="Was wird erfasst?">
     <button data-m="LP">Platten</button><button data-m="CD">CDs</button><button data-m="DVD">DVDs</button>
@@ -118,7 +119,8 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
   <p class="klein">Der Katalog liegt nur auf diesem Gerät. Sichere ihn regelmäßig.</p>
   <div class="reihe"><button id="sichern" class="haupt">Sicherung speichern</button><button id="csv">Excel-Liste (CSV)</button><button id="laden">Sicherung einlesen</button><input type="file" id="ladedatei" accept=".json,application/json" hidden></div>
   <p id="sicherinfo" role="status"></p>
-  <p class="klein" style="margin-top:28px">Diese Anwendung nutzt die Discogs-API, ist aber weder mit Discogs verbunden noch von Discogs unterstützt. Daten von Discogs.</p>
+  <p class="klein" id="fassung" style="margin-top:28px"></p>
+  <p class="klein">Diese Anwendung nutzt die Discogs-API, ist aber weder mit Discogs verbunden noch von Discogs unterstützt. Daten von Discogs.</p>
 </section>
 
 <nav><button data-s="scan">Erfassen</button><button data-s="liste">Sammlung</button><button data-s="einst">Einstellungen</button></nav>
@@ -153,6 +155,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" integrity="sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB" crossorigin="anonymous"></script>
 <script>
 {
+const VERSION=3;
 const $=i=>document.getElementById(i);
 const el=(tag,props={},...kinder)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kinder);return e};
 const warte=ms=>new Promise(r=>setTimeout(r,ms));
@@ -401,7 +404,7 @@ function liesBarcode(c){if(!window.ZXing)return'';const Z=ZXing;
     const r=new Z.MultiFormatReader();r.setHints(h);
     return r.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(c)))).getText()}catch{return''}}
 function pruefe(){
-  if(!strom||video.readyState<2||document.hidden||laeuft||nimmt||$('s-scan').hidden||$('dlg').open)return;
+  if(!strom||startet||video.readyState<2||document.hidden||laeuft||nimmt||$('s-scan').hidden||$('dlg').open)return;
   const s=szene(),d=vorher?abstand(s,vorher):99;vorher=s;
   if(d>9)bewegt=true;
   ruhig=d<6?ruhig+1:0;$('rahmen').className=ruhig>=1?'ruhig':'';
@@ -425,10 +428,34 @@ async function starte(){
   catch(f){$('starttext').textContent=f?.name==='NotAllowedError'?'Kein Kamerazugriff. Bitte in den Safari-Einstellungen für diese Seite erlauben.':'Keine Kamera verfügbar. „Foto wählen“ funktioniert trotzdem.';return}
   video.srcObject=strom;await video.play().catch(()=>{});$('start').hidden=true;setze(schritt);
   strom.getVideoTracks()[0].onended=stoppe;
-  clearInterval(takt);takt=setInterval(pruefe,150);wach()}
+  clearInterval(takt);takt=setInterval(()=>{wache();pruefe()},150);wach()}
 function stoppe(){clearInterval(takt);strom?.getTracks().forEach(t=>t.stop());strom=null;video.srcObject=null;$('start').hidden=false;$('ansage').hidden=true;zustand('Kamera aus')}
 const wach=async()=>{try{sperre=await navigator.wakeLock?.request('screen')}catch{}};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&strom){wach();video.play().catch(()=>{});ac?.resume()}});
+/* iOS hält die Kamera nach App-Wechsel, Anruf oder Sperre oft an: Strom dann neu holen */
+let startet=false,letzteZeit=-1,stehtSeit=0,dunkelSeit=0,neustarts=0;
+async function neuStarten(){
+  if(startet||!strom)return;startet=true;zustand('Kamera wird neu gestartet …');
+  strom.getTracks().forEach(t=>{t.onended=null;t.stop()});video.srcObject=null;vorher=null;letzteZeit=-1;stehtSeit=dunkelSeit=0;
+  try{await warte(300);await starte()}finally{startet=false}}
+function wache(){
+  if(!strom||startet||document.hidden)return;const t=Date.now();
+  /* Ein lebendes Bild rauscht immer; völlig gleiche Bilder heißen: Kamera steht. */
+  let m=0,summe=0,lebt=video.readyState>=2&&!video.paused&&!strom.getVideoTracks()[0]?.muted;
+  if(lebt){kctx.drawImage(video,0,0,40,40);const d=kctx.getImageData(0,0,40,40).data;
+    for(let i=0;i<6400;i++){summe=(summe*31+d[i])|0;if(i%4<3)m=Math.max(m,d[i])}
+    lebt=summe!==letzteZeit||m<=30;letzteZeit=summe}
+  if(lebt){stehtSeit=0;
+    if(m>30){dunkelSeit=0;neustarts=0;return}
+    dunkelSeit||=t;if(t-dunkelSeit<3000)return;
+    if(neustarts<1){neustarts++;neuStarten()}else if(!laeuft)zustand('Bild ist schwarz: Linse verdeckt oder zu dunkel?');return}
+  stehtSeit||=t;if(t-stehtSeit<3000)return;
+  if(neustarts++<3)neuStarten();else{stoppe();neustarts=0;$('starttext').textContent='Die Kamera reagiert nicht. Bitte noch einmal starten.'}}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;ac?.resume();neustarts=0;if(strom)neuStarten();pruefeFassung()});
+
+/* ---------- Neue Fassung ---------- */
+async function pruefeFassung(){try{const t=await(await fetch(location.pathname+'?p='+Date.now(),{cache:'no-store'})).text(),v=+(t.match(/const VERSION=(\d+)/)||[])[1];
+  if(v>VERSION){$('neu').hidden=false;$('neuladen').onclick=()=>location.replace(location.pathname+'?v='+v)}}catch{}}
+$('fassung').textContent='Fassung '+VERSION;pruefeFassung();
 
 /* ---------- Anzeige ---------- */
 const bild=p=>{const u=p.cover||p.foto;if(!u)return el('span',{className:'leer'});const i=el('img',{alt:'',loading:'lazy',src:u});i.onerror=()=>{i.onerror=null;if(p.foto&&i.src!==p.foto)i.src=p.foto};return i};
