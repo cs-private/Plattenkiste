@@ -129,6 +129,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
 <dialog id="dlg" aria-labelledby="dlgtitel">
   <div class="kopf"><h1 id="dlgtitel" style="font-size:20px;margin:0">Eintrag</h1><button id="d-zu">Schließen</button></div>
   <div class="polster">
+    <div class="reihe" id="d-kamera" style="margin-bottom:16px"><button class="haupt" id="d-rueck" style="flex:1">Rückseite aufnehmen</button><button class="haupt" id="d-zfoto" style="flex:1">Zustand aufnehmen</button></div>
     <div class="zwei">
       <label class="feld"><span>Interpret / Regie</span><input id="d-kuenstler"></label>
       <label class="feld"><span>Titel</span><input id="d-titel"></label>
@@ -144,7 +145,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
       <label class="feld"><span>Zustand Hülle</span><select id="d-zHuelle"><option value="">nicht bewertet</option><option>M</option><option>NM</option><option>VG+</option><option>VG</option><option>G+</option><option>G</option><option>F</option><option>P</option></select></label>
     </div>
     <p id="d-wert"></p>
-    <div class="reihe" style="margin-bottom:14px"><button id="d-zfoto">Zustand fotografieren</button><button id="d-preis">Preis abrufen</button></div>
+    <div class="reihe" style="margin-bottom:14px"><button id="d-preis">Preis abrufen</button></div>
     <label class="feld"><span>Notiz (Standort, Beilagen …)</span><input id="d-notiz"></label>
     <p id="d-info" class="klein"></p>
     <div class="reihe"><button class="haupt" id="d-speichern">Speichern</button><button id="d-suchen">Bei Discogs suchen</button><button class="weg" id="d-loeschen">Löschen</button></div>
@@ -156,7 +157,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" integrity="sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB" crossorigin="anonymous"></script>
 <script>
 {
-const VERSION=4;
+const VERSION=5;
 const $=i=>document.getElementById(i);
 const el=(tag,props={},...kinder)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kinder);return e};
 const warte=ms=>new Promise(r=>setTimeout(r,ms));
@@ -298,7 +299,7 @@ function weiter(nach,p){
   if(danachCover){danachCover=false;return setze('cover',false)}
   const l=alleSchritte().filter(x=>x==='cover'||opt.umfang==='alles'||opt.umfang==='rueck'&&x==='rueck');
   const alle=alleSchritte();let n=alle.slice(alle.indexOf(nach)+1).find(x=>l.includes(x))||'cover';
-  if(p&&p.medium==='DVD'&&!p.discogsId)n='cover';
+  if(p&&p.medium==='DVD'&&!p.discogsId||nach==='rueck'&&p?.zPlatte)n='cover';
   bewegt=false;pause=n==='cover'&&opt.halt;setze(n,false);return n}
 const sagWeiter=(t,n)=>sprich([t,n==='cover'?(opt.halt?'Fertig':'Fertig. Nächste.'):ANSAGE()[n]].filter(Boolean).join('. '));
 
@@ -337,7 +338,7 @@ async function verarbeite(auf){
   const gleich=letzter&&(!e.titel||aehnlich(letzter.titel,e.titel)>=.5||aehnlich(letzter.kuenstler,e.titel)>=.8);
   if(letzter&&schritt!=='rueck'&&(gleich||e.sicherheit<.7)){if(!auf.auto){ton(TON.fehler);melde('Das ist noch die Hülle. Bitte die blanke Platte zeigen.')}return}
   /* noch immer die Vorderseite im Bild */
-  if(letzter&&gleich&&e.seite==='vorne'&&auf.auto&&!e.katnr&&!code)return;
+  if(letzter&&gleich&&e.seite==='vorne'&&auf.auto&&!e.katnr&&!code){melde('Das ist noch die Vorderseite. Bitte umdrehen.');return}
   if(letzter&&schritt==='rueck'&&(gleich||e.seite==='rueckseite'||e.sicherheit<.7)){
     const p={...letzter};p.barcode=code||p.barcode;p.katnr=e.katnr||p.katnr;p.label=e.label||p.label;p.zHuelle=schlechtere(p.zHuelle,e.huelle);
     zustand('Pressung wird gesucht …');let auswahl=[];
@@ -369,7 +370,7 @@ async function zustandAufnehmen(z,p,seite){
 async function fertig(p,text,auswahl,nach){
   const bekannt=platten.some(x=>x.id===p.id),d=!bekannt&&p.status==='ok'&&vorhanden(p);
   if(d){ton(TON.doppelt);sprich('Schon vorhanden: '+d.titel);weiter('b');
-    melde(`Schon in der Sammlung: ${d.kuenstler} – ${d.titel}`,el('button',{textContent:'Zweites Exemplar zählen',onclick:async()=>{await sichernSatz({...d,anzahl:(+d.anzahl||1)+1});ton(TON.ok);melde('');zeigeLetzte()}}),el('button',{textContent:'Als andere Ausgabe speichern',onclick:async()=>{await sichernSatz(await holePreise(p));letzteId=p.id;ton(TON.ok);melde('');zeigeLetzte();weiter('cover',p)}}),el('button',{textContent:'Vorhandene ergänzen',onclick:()=>{letzteId=d.id;melde('');zeigeLetzte();weiter('cover',d)}}));return}
+    melde(`Schon in der Sammlung: ${d.kuenstler} – ${d.titel}`,el('button',{textContent:'Zweites Exemplar zählen',onclick:async()=>{await sichernSatz({...d,anzahl:(+d.anzahl||1)+1});ton(TON.ok);melde('');zeigeLetzte()}}),el('button',{textContent:'Als andere Ausgabe speichern',onclick:async()=>{await sichernSatz(await holePreise(p));letzteId=p.id;ton(TON.ok);melde('');zeigeLetzte();weiter('cover',p)}}),el('button',{textContent:'Vorhandene ergänzen',onclick:()=>ergaenze(d,d.pressung==='genau'?'a':'rueck')}));return}
   if(p.pressung==='genau'){zustand('Marktpreise werden geholt …');await holePreise(p)}
   await sichernSatz(p);letzteId=p.id;zeigeLetzte();
   const sagen=nach==='cover'||!bekannt?`${/^various/i.test(p.kuenstler)?'':p.kuenstler+', '}${p.titel}`:p.pressung==='genau'?'Pressung bestimmt':'Pressung offen';
@@ -478,7 +479,7 @@ function zeigeListe(){const w=norm($('suche').value).split(' ').filter(Boolean),
   $('summe').textContent=nw?`Geschätzter Wert ${Object.entries(su).map(([c,w])=>geld(w,c)).join(' + ')}, aus ${nw} bewerteten Einträgen.`:'Noch kein Eintrag mit Zustand und Preis.';
   $('liste').replaceChildren(...r.slice(0,grenze).map(zeile));$('mehr').hidden=r.length<=grenze}
 const FELDER=['kuenstler','titel','medium','jahr','label','katnr','barcode','anzahl','notiz','zPlatte','zHuelle'];let offen=null,loeschBereit=false;
-function oeffne(p){offen={...p};loeschBereit=false;$('d-loeschen').textContent='Löschen';$('d-loeschen').hidden=!platten.some(x=>x.id===p.id);
+function oeffne(p){offen={...p};loeschBereit=false;$('d-loeschen').textContent='Löschen';$('d-loeschen').hidden=$('d-kamera').hidden=!platten.some(x=>x.id===p.id);
   FELDER.forEach(f=>$('d-'+f).value=p[f]??'');$('d-status').textContent='';$('d-treffer').replaceChildren();info();zeigeWert();if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0}
 function info(){const p=offen,n=[p.format,p.land,p.genre].filter(Boolean).join(' · ');
   $('d-info').replaceChildren(n?n+' ':'',...(p.discogsId?[el('a',{href:`https://www.discogs.com/${p.discogsTyp==='master'?'master':'release'}/${Number(p.discogsId)}`,target:'_blank',rel:'noopener',textContent:'Bei Discogs ansehen'})]:[]))}
@@ -487,7 +488,15 @@ const zeigeWert=()=>{const p={...offen,zPlatte:$('d-zPlatte').value},alle=FOLGE.
 const lies=()=>{FELDER.forEach(f=>offen[f]=$('d-'+f).value.trim());offen.anzahl=Math.max(1,+offen.anzahl||1)};
 $('d-zPlatte').onchange=zeigeWert;
 $('d-preis').onclick=async()=>{lies();if(offen.discogsTyp!=='release'||offen.pressung!=='genau'){$('d-status').textContent='Erst über „Bei Discogs suchen“ die genaue Ausgabe wählen.';return}$('d-status').textContent='Preise werden geholt …';await holePreise(offen);zeigeWert();$('d-status').textContent=werttext(offen)||Object.keys(offen.preise).length?'Preis geholt. Noch speichern.':'Discogs hat dazu keinen Preis. Sind die Verkäufereinstellungen in deinem Discogs-Konto ausgefüllt?'};
-$('d-zfoto').onclick=async()=>{lies();if(!offen.titel){$('d-status').textContent='Bitte zuerst einen Titel eintragen.';return}offen.zPlatte='';offen.zGrund='';offen.zSeiten={};await sichernSatz(offen);letzteId=offen.id;opt.medium=offen.medium;medien();$('dlg').close();seite('scan');setze('a');melde(`Zustand von „${offen.titel}“`)};
+/* geöffneten Eintrag mit der Kamera ergänzen; Bisheriges bleibt, bis die neue Aufnahme gelungen ist */
+async function ergaenze(p,s){
+  letzteId=p.id;opt.medium=p.medium;optSpeichern();medien();$('dlg').close();seite('scan');setze(s);
+  melde(`Ergänzt wird: ${[p.kuenstler,p.titel].filter(Boolean).join(' – ')||'Eintrag ohne Titel'}`);sprich(ANSAGE()[s]);
+  if(!strom)await starte()}
+const ausDialog=async s=>{if(laeuft){$('d-status').textContent='Die letzte Aufnahme wird noch ausgewertet. Bitte gleich noch einmal.';return}
+  tonAn();lies();if(s==='a')offen.zSeiten={};
+  try{await sichernSatz(offen);await ergaenze(offen,s)}catch(f){$('d-status').textContent='Speichern fehlgeschlagen: '+f.message}};
+$('d-rueck').onclick=()=>ausDialog('rueck');$('d-zfoto').onclick=()=>ausDialog('a');
 $('preise').onclick=async()=>{const alt=platten.filter(p=>p.discogsTyp==='release'&&p.pressung==='genau'&&Date.now()-(p.preisTs||0)>7*864e5);const b=$('preise');b.disabled=true;let n=0;
   try{for(const p of alt){$('preisinfo').textContent=`Hole Preise: ${++n} von ${alt.length}`;const q=await holePreise({...p});const j=platten.find(x=>x.id===p.id);if(j)await sichernSatz({...j,preise:q.preise,ab:q.ab,waehrung:q.waehrung,preisTs:q.preisTs});await warte(2200)}$('preisinfo').textContent=alt.length?`${alt.length} Preise aufgefrischt.`:'Alle Preise sind jünger als sieben Tage.'}
   finally{b.disabled=false;zeigeListe()}};
