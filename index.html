@@ -111,6 +111,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
   <p class="klein">Der Zustand ist eine Schätzung nach dem Foto (Goldmine-Skala). Knistern, Verzug und feine Haarkratzer erkennt ein Foto oft nicht. Der Wert ist der Discogs-Preisvorschlag zur Stufe der Platte; die Hülle ist nicht eingerechnet. Bei teuren Stücken selbst ansehen und anhören.</p>
   <h2>Erfassung</h2>
   <label class="zeile"><input type="checkbox" id="o-auto">Selbst auslösen, sobald das Cover ruhig gehalten wird</label>
+  <label class="zeile"><input type="checkbox" id="o-halt">Nach jedem fertigen Stück anhalten</label>
   <label class="zeile"><input type="checkbox" id="o-sprich">Interpret und Titel ansagen</label>
   <label class="feld"><span>Was soll je Stück abgefragt werden?</span><select id="o-umfang"><option value="alles">Cover, Rückseite und Zustand</option><option value="rueck">Cover und Rückseite</option><option value="cover">Nur das Cover</option></select></label>
   <label class="feld"><span>Modell für die Erkennung</span><select id="o-modell"><option value="claude-haiku-5-5">Haiku 5.5 (schnell, günstig)</option><option value="claude-sonnet-5-6">Sonnet 5.6 (genauer)</option></select></label>
@@ -155,14 +156,14 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" integrity="sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB" crossorigin="anonymous"></script>
 <script>
 {
-const VERSION=3;
+const VERSION=4;
 const $=i=>document.getElementById(i);
 const el=(tag,props={},...kinder)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kinder);return e};
 const warte=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- Einstellungen ---------- */
 const OPT='plattenkiste.opt';
-let opt={claude:'',discogs:'',auto:true,sprich:true,modell:'claude-haiku-5-5',medium:'LP',umfang:'alles',gesichert:0};
+let opt={claude:'',discogs:'',auto:true,sprich:true,modell:'claude-haiku-5-5',medium:'LP',umfang:'alles',halt:true,gesichert:0};
 try{Object.assign(opt,JSON.parse(localStorage.getItem(OPT)||'{}'))}catch{}
 const optSpeichern=()=>{try{localStorage.setItem(OPT,JSON.stringify(opt))}catch{}};
 
@@ -278,7 +279,7 @@ const vorhanden=p=>platten.find(x=>x.id!==p.id&&x.medium===p.medium&&(
   !p.discogsId&&p.titel&&norm(x.titel)===norm(p.titel)&&norm(x.kuenstler)===norm(p.kuenstler)));
 
 /* ---------- Geführter Ablauf ---------- */
-let letzteId='',laeuft=false,schritt='cover',danachCover=false;
+let letzteId='',laeuft=false,schritt='cover',danachCover=false,pause=false;
 const zustand=t=>$('zustand').textContent=t;
 const melde=(t,...knoepfe)=>{$('hinweis').replaceChildren(...(t?[el('div',{className:'meldung'},el('div',{textContent:t}),...(knoepfe.length?[el('div',{className:'reihe',style:'margin-top:10px'},...knoepfe)]:[]))]:[]))};
 const letzterSatz=()=>platten.find(p=>p.id===letzteId);
@@ -287,10 +288,10 @@ const NAME=()=>({cover:'Cover',rueck:'Rückseite',a:opt.medium==='LP'?'Seite A':
 const ANSAGE=()=>({cover:'Cover zeigen',rueck:'Jetzt die Rückseite zeigen',a:opt.medium==='LP'?'Jetzt die Platte zeigen, Seite A':'Jetzt die Disc zeigen',b:'Platte umdrehen, Seite B'});
 function setze(s,neuesBild=true){
   if(s!=='cover'&&!letzterSatz())s='cover';
-  schritt=s;if(neuesBild){bewegt=true;zuletzt=s==='cover'?zuletzt:null}
-  $('ansage').textContent=ANSAGE()[s];$('ansage').hidden=!strom;
+  schritt=s;if(neuesBild){pause=false;bewegt=true;zuletzt=s==='cover'?zuletzt:null}
+  $('ansage').textContent=pause?'Fertig ✓':ANSAGE()[s];$('ausloesen').hidden=pause;$('naechste').className=pause?'haupt':'';$('ansage').hidden=!strom;
   const l=alleSchritte(),i=l.indexOf(s);
-  $('schritte').replaceChildren(...l.map((x,j)=>{const b=el('button',{textContent:NAME()[x],className:i>0&&j<i?'fertig':'',disabled:x!=='cover'&&!letzterSatz(),onclick:()=>{if(!laeuft){tonAn();setze(x)}}});if(j===i)b.setAttribute('aria-current','step');return b}));
+  $('schritte').replaceChildren(...l.map((x,j)=>{const b=el('button',{textContent:NAME()[x],className:pause||i>0&&j<i?'fertig':'',disabled:x!=='cover'&&!letzterSatz(),onclick:()=>{if(!laeuft){tonAn();setze(x)}}});if(j===i&&!pause)b.setAttribute('aria-current','step');return b}));
   if(!laeuft)zustand(strom?bereitText():'Kamera aus')}
 /* nächster gewünschter Schritt nach dem angegebenen */
 function weiter(nach,p){
@@ -298,8 +299,8 @@ function weiter(nach,p){
   const l=alleSchritte().filter(x=>x==='cover'||opt.umfang==='alles'||opt.umfang==='rueck'&&x==='rueck');
   const alle=alleSchritte();let n=alle.slice(alle.indexOf(nach)+1).find(x=>l.includes(x))||'cover';
   if(p&&p.medium==='DVD'&&!p.discogsId)n='cover';
-  bewegt=false;setze(n,false);return n}
-const sagWeiter=(t,n)=>sprich([t,n==='cover'?'Fertig. Nächste.':ANSAGE()[n]].filter(Boolean).join('. '));
+  bewegt=false;pause=n==='cover'&&opt.halt;setze(n,false);return n}
+const sagWeiter=(t,n)=>sprich([t,n==='cover'?(opt.halt?'Fertig':'Fertig. Nächste.'):ANSAGE()[n]].filter(Boolean).join('. '));
 
 async function verarbeite(auf){
   const letzter=schritt==='cover'?null:letzterSatz();
@@ -387,7 +388,7 @@ async function arbeite(a){if(laeuft)return;laeuft=true;$('ausloesen').disabled=t
 const video=$('video');let strom=null,takt=0,sperre=null;
 const klein=el('canvas',{width:40,height:40}),kctx=klein.getContext('2d',{willReadFrequently:true});
 let vorher=null,ruhig=0,zuletzt=null,bewegt=true,wartetSeit=0;const hintergruende=[];
-const bereitText=()=>opt.auto?'Halte es kurz ruhig, ich löse selbst aus.':'In den Rahmen halten, dann „Aufnehmen“.';
+const bereitText=()=>pause?'Angehalten. Für das nächste Stück „Nächste Platte“ antippen.':opt.auto?'Halte es kurz ruhig, ich löse selbst aus.':'In den Rahmen halten, dann „Aufnehmen“.';
 const quadrat=q=>{const b=q.videoWidth||q.naturalWidth||q.width,h=q.videoHeight||q.naturalHeight||q.height,s=Math.min(b,h);return[(b-s)/2,(h-s)/2,s,s]};
 const male=(q,n,voll)=>{const c=el('canvas');if(voll){const b=q.naturalWidth||q.width,h=q.naturalHeight||q.height,f=Math.min(1,n/Math.max(b,h));c.width=b*f;c.height=h*f;c.getContext('2d').drawImage(q,0,0,c.width,c.height)}
   else{const a=quadrat(q);c.width=c.height=Math.min(n,a[2]);c.getContext('2d').drawImage(q,...a,0,0,c.width,c.height)}return c};
@@ -404,7 +405,7 @@ function liesBarcode(c){if(!window.ZXing)return'';const Z=ZXing;
     const r=new Z.MultiFormatReader();r.setHints(h);
     return r.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(c)))).getText()}catch{return''}}
 function pruefe(){
-  if(!strom||startet||video.readyState<2||document.hidden||laeuft||nimmt||$('s-scan').hidden||$('dlg').open)return;
+  if(pause||!strom||startet||video.readyState<2||document.hidden||laeuft||nimmt||$('s-scan').hidden||$('dlg').open)return;
   const s=szene(),d=vorher?abstand(s,vorher):99;vorher=s;
   if(d>9)bewegt=true;
   ruhig=d<6?ruhig+1:0;$('rahmen').className=ruhig>=1?'ruhig':'';
@@ -420,7 +421,7 @@ async function nimmAuf(auto){
   if(laeuft||nimmt)return;nimmt=true;zustand('Aufnahme …');
   try{let c,b=-1;for(let i=0;i<6;i++){const w=schaerfe();if(w>b){b=w;c=male(video,1600)}await warte(90)}
     zuletzt=szene();bewegt=false;ruhig=0;wartetSeit=0;ton(TON.klick);stelleEin(c,auto,zuletzt)}finally{nimmt=false}}
-function stelleEin(c,auto,sz){if(laeuft)return;const g=male(c,1400,true),k=male(c,220,true);melde('');
+function stelleEin(c,auto,sz){if(laeuft)return;pause=false;$('ausloesen').hidden=false;$('naechste').className='';const g=male(c,1400,true),k=male(c,220,true);melde('');
   arbeite({barcode:liesBarcode(c),jpeg:g.toDataURL('image/jpeg',.85),klein:k.toDataURL('image/jpeg',.7),auto,szene:sz})}
 async function starte(){
   tonAn();
@@ -515,7 +516,7 @@ $('suche').oninput=$('filter').onchange=$('sortierung').onchange=()=>{grenze=80;
 $('mehr').onclick=()=>{grenze+=80;zeigeListe()};$('vonhand').onclick=()=>oeffne(neu(''));
 
 /* ---------- Einstellungen und Sicherung ---------- */
-$('k-claude').value=opt.claude;$('k-discogs').value=opt.discogs;$('o-auto').checked=opt.auto;$('o-sprich').checked=opt.sprich;$('o-modell').value=opt.modell;$('o-umfang').value=opt.umfang;$('o-umfang').onchange=e=>{opt.umfang=e.target.value;optSpeichern();setze(schritt)};
+$('k-claude').value=opt.claude;$('k-discogs').value=opt.discogs;$('o-auto').checked=opt.auto;$('o-sprich').checked=opt.sprich;$('o-modell').value=opt.modell;$('o-halt').checked=opt.halt;$('o-halt').onchange=e=>{opt.halt=e.target.checked;optSpeichern();if(!opt.halt&&pause)setze('cover')};$('o-umfang').value=opt.umfang;$('o-umfang').onchange=e=>{opt.umfang=e.target.value;optSpeichern();setze(schritt)};
 $('k-claude').oninput=e=>{opt.claude=e.target.value.trim();optSpeichern()};$('k-discogs').oninput=e=>{opt.discogs=e.target.value.trim();optSpeichern()};
 $('o-auto').onchange=e=>{opt.auto=e.target.checked;optSpeichern();if(strom)zustand(bereitText())};$('o-sprich').onchange=e=>{opt.sprich=e.target.checked;optSpeichern()};$('o-modell').onchange=e=>{opt.modell=e.target.value;optSpeichern()};
 $('tontest').onclick=async()=>{tonAn();ton(TON.ok);await warte(1100);ton(TON.frage);await warte(1100);ton(TON.doppelt)};
