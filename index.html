@@ -160,7 +160,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" integrity="sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB" crossorigin="anonymous"></script>
 <script>
 {
-const VERSION=10;
+const VERSION=11;
 const $=i=>document.getElementById(i);
 const el=(tag,props={},...kinder)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kinder);return e};
 const warte=ms=>new Promise(r=>setTimeout(r,ms));
@@ -232,6 +232,7 @@ async function findeEtikett(e){
   const p=d=>enthalten(e.titel,d.title)*.5+enthalten(e.kuenstler,d.title)*.5;
   return{sicher:sicher().sort((a,b)=>p(b)-p(a)),andere:[...gut.values()].filter(d=>p(d)>=.5).sort((a,b)=>p(b)-p(a))}}
 const FORMATNAME={78:'Schellack, 78 U/min',45:'Single, 45 U/min',33:'Vinyl, 33 U/min'};
+const linkGilt=p=>!!p.discogsId&&(p.discogsTyp==='master'||p.pressung==='genau');
 const schellack=p=>p.drehzahl==='78'||/shellac|schellack/i.test(p.format||'');
 async function neuesEtikett(auf,vorher){
   zustand('Etikett wird gelesen …');const e=await liesEtikett([auf.etikett,auf.jpeg]);
@@ -325,7 +326,7 @@ const landNorm=x=>norm(x).replace(/^the /,'').replace(/\bholland\b/,'netherlands
 const EUROPA=/^(netherlands|germany|france|uk|italy|spain|belgium|austria|switzerland|sweden|denmark|norway|finland|portugal|greece|ireland)$/;
 function passung(d,b){let p=0,nein=false,ja=false;
   if(b.katnr&&d.catno){const a=kurzKat(b.katnr),k=kurzKat(d.catno);if(katPasst(b.katnr,d.catno)){p+=4;ja=true}else if(a.length>3&&(k.includes(a)||a.includes(k)&&k.length>3)){p+=3;ja=true}else{p-=4;nein=true}}
-  if(b.land&&d.country){const a=landNorm(b.land),l=landNorm(d.country);if(` ${l} `.includes(` ${a} `)){p+=3;ja=true}else if(/europe/.test(l)&&EUROPA.test(a))p+=1.5;else{p-=2;nein=true}}
+  if(b.land&&d.country){const a=landNorm(b.land),l=landNorm(d.country);const teile=l.split(' '),europa=/europe/.test(l)||teile.some(x=>EUROPA.test(x));if(` ${l} `.includes(` ${a} `)){p+=2;ja=true}else if(EUROPA.test(a)&&europa)p+=1;else{p-=3;nein=true}}
   if(b.label&&enthalten(b.label,(d.label||[]).join(' '))>=.5)p+=1;
   if(istSonder(d)){if(b.test)p+=3;else{p-=8;nein=true}}else if(b.test)p-=2;
   return{d,p,nein,ja}}
@@ -343,9 +344,10 @@ function ordneZu(p,liste,b,streng){const w=waehle(liste,b,streng);p.belege=b;p.k
 const belegText=b=>[b.katnr&&`Nr. ${b.katnr}`,b.land&&`hergestellt in ${b.land}`].filter(Boolean).join(', ');
 /* Liste zum Antippen, auf Wunsch mit Matrixnummern zum Vergleichen */
 function auswahlBox(titel,liste,fn){const paare=liste.map(d=>[d,trefferKnopf(d,()=>fn(d))]),info=el('p',{className:'klein'});
-  const m=el('button',{textContent:'Matrixnummern vergleichen',onclick:async()=>{m.disabled=true;
+  const m=el('button',{textContent:'Matrix und Aufdrucke vergleichen',onclick:async()=>{m.disabled=true;
     try{let n=0;const r=paare.filter(([d])=>d.type==='release').slice(0,8);for(const[d,k]of r){info.textContent=`Hole Einzelheiten: ${++n} von ${r.length}`;const v=await discogs(`releases/${Number(d.id)}`);
-      const t=(v.identifiers||[]).filter(i=>/matrix/i.test(i.type)).slice(0,4).map(i=>i.value).join(' | ');k.lastChild.append(el('span',{className:'klein',textContent:'Matrix: '+(t||'nicht angegeben')}))}
+      const t=(v.identifiers||[]).filter(i=>/matrix/i.test(i.type)).slice(0,4).map(i=>i.value).join(' | ');const h=[...new Set([v.notes||'',...(v.identifiers||[]).map(i=>`${i.value||''} ${i.description||''}`)].join('\n').match(/\b(?:made|printed|manufactured|pressed) (?:and printed )?in (?:the )?[\p{L} ]{2,24}/giu)||[])].slice(0,3).join(', ');
+      k.lastChild.append(el('span',{className:'klein',textContent:'Matrix: '+(t||'nicht angegeben')}),...(h?[el('span',{className:'klein',textContent:'Aufdruck: '+h})]:[]))}
       info.textContent='Die Matrixnummer ist in den glatten Rand neben dem Etikett eingeritzt oder gestempelt.'}catch(f){info.textContent=f.message;m.disabled=false}}});
   return el('div',{},el('h2',{style:'margin-top:14px',textContent:titel}),...(paare.filter(([d])=>d.type==='release').length>1?[m,info]:[]),...paare.map(x=>x[1]))}
 
@@ -597,7 +599,7 @@ function zeigeListe(){const w=norm($('suche').value).split(' ').filter(Boolean),
   r.sort(s==='neu'?(a,b)=>b.ts-a.ts:s==='wert'?(a,b)=>wert(b)-wert(a):s==='jahr'?(a,b)=>(+a.jahr||9999)-(+b.jahr||9999):(a,b)=>key(a[s]).localeCompare(key(b[s]),'de')||(+a.jahr||0)-(+b.jahr||0));
   $('anzahl').textContent=r.length===platten.length?`${platten.length} in der Sammlung`:`${r.length} von ${platten.length}`;
   const alt=altbestand().length;$('altpruefen').hidden=!alt;$('altpruefen').textContent=`${alt} frühere Pressungen nachprüfen`;
-  gezeigt=r;$('exporttext').textContent=`Exportiert ${r.length===1?'wird der angezeigte Eintrag':`werden die ${r.length} angezeigten Einträge`}, mit Filter und Sortierung wie unten.`;$('exportinfo').textContent='';
+  gezeigt=r;$('exporttext').textContent=`Exportiert ${r.length===1?'wird der angezeigte Eintrag':`werden die ${r.length} angezeigten Einträge`}${r.length<platten.length?` von insgesamt ${platten.length}. Für alle den Filter auf „Alles“ stellen und die Suche leeren`:''}.`;$('exportinfo').textContent='';
   const su={};let nw=0;for(const p of r)if(wert(p)){su[p.waehrung]=(su[p.waehrung]||0)+wert(p)*(+p.anzahl||1);nw++}
   $('summe').textContent=nw?`Geschätzter Wert ${Object.entries(su).map(([c,w])=>geld(w,c)).join(' + ')}, aus ${nw} bewerteten Einträgen.`:'Noch kein Eintrag mit Zustand und Preis.';
   $('liste').replaceChildren(...r.slice(0,grenze).map(zeile));$('mehr').hidden=r.length<=grenze}
@@ -612,7 +614,7 @@ function oeffne(p){offen={...p};loeschBereit=false;$('d-loeschen').textContent='
   if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0}
 function info(){const p=offen,n=[p.format,p.land,p.genre].filter(Boolean).join(' · ');
   const st=[...new Set([...Object.entries(p.seiten||{}).sort().map(([k,t])=>/[AB]/.test(k)?`${k}: ${t}`:t),...(p.stuecke||[])])].filter(Boolean).join(' · ');
-  $('d-info').replaceChildren(n?n+' ':'',st?st+' ':'',...(p.discogsId?[el('a',{href:`https://www.discogs.com/${p.discogsTyp==='master'?'master':'release'}/${Number(p.discogsId)}`,target:'_blank',rel:'noopener',textContent:'Bei Discogs ansehen'})]:[]))}
+  $('d-info').replaceChildren(n?n+' ':'',st?st+' ':'',...(linkGilt(p)?[el('a',{href:`https://www.discogs.com/${p.discogsTyp==='master'?'master':'release'}/${Number(p.discogsId)}`,target:'_blank',rel:'noopener',textContent:'Bei Discogs ansehen'})]:[]))}
 const zeigeWert=()=>{const p={...offen,zPlatte:$('d-zPlatte').value},alle=FOLGE.filter(k=>p.preise?.[k]).map(k=>`${k} ${geld(p.preise[k],p.waehrung)}`);
   $('d-wert').replaceChildren(el('b',{textContent:wert(p)?'Wert '+werttext(p):werttext(p)||(p.discogsTyp==='release'?'Kein Preis bekannt':'Wert erst mit genauer Pressung')}),el('span',{className:'klein',style:'display:block',textContent:[alle.length?'Discogs-Vorschläge: '+alle.join(', '):'',p.ab&&alle.length?`${p.ab.n} Angebote ab ${geld(p.ab.wert,p.ab.waehrung)}`:'',(p.scheiben||1)>1&&Object.keys(p.zSeiten||{}).length?'Einzeln: '+Object.entries(p.zSeiten).sort().map(([k,v])=>`${seitenName(k,p)} ${v}`).join(', '):'',p.zGrund&&p.zPlatte===offen.zPlatte?'Beurteilung vom Foto: '+p.zGrund:''].filter(Boolean).join('. ')}))};
 const lies=()=>{FELDER.forEach(f=>offen[f]=$('d-'+f).value.trim());offen.anzahl=Math.max(1,+offen.anzahl||1);
@@ -684,7 +686,7 @@ async function gibAus(name,typ,inhalt){const f=new File([inhalt],name,{type:typ}
   const u=URL.createObjectURL(f);el('a',{href:u,download:name}).click();setTimeout(()=>URL.revokeObjectURL(u),60000);return true}
 $('sichern').onclick=async()=>{if(await gibAus(`Plattenkiste-${tag()}.json`,'application/json',JSON.stringify({plattenkiste:1,platten}))){opt.gesichert=Date.now();optSpeichern();sicherInfo()}};
 /* ---------- Export ---------- */
-const SPALTEN=[['Medium',p=>schellack(p)?'Schellack':p.medium,11],['Interpret',p=>p.kuenstler,26],['Titel',p=>p.titel,34],['Jahr',p=>+p.jahr||p.jahr,7],['Label',p=>p.label,20],['Katalognummer',p=>p.katnr,17],['Barcode',p=>p.barcode,16],['Land',p=>p.land,12],['Format',p=>p.format,26],['Genre',p=>p.genre,24],['Stücke',p=>(p.stuecke||[]).join(', '),24],['Tonträger',p=>p.scheiben||1,10],['Exemplare',p=>+p.anzahl||1,10],['Zustand Platte',p=>p.zPlatte,14],['Zustand Hülle',p=>p.zHuelle,14],['Wert',p=>wert(p)||'',10],['Währung',p=>wert(p)?p.waehrung:'',9],['Notiz',p=>p.notiz,24],['Status',p=>p.status==='ok'?'':'zu klären',11],['Discogs',p=>p.discogsId?`https://www.discogs.com/${p.discogsTyp==='master'?'master':'release'}/${Number(p.discogsId)}`:'',42]];
+const SPALTEN=[['Medium',p=>schellack(p)?'Schellack':p.medium,11],['Interpret',p=>p.kuenstler,26],['Titel',p=>p.titel,34],['Jahr',p=>+p.jahr||p.jahr,7],['Label',p=>p.label,20],['Katalognummer',p=>p.katnr,17],['Barcode',p=>p.barcode,16],['Land',p=>p.land,12],['Format',p=>p.format,26],['Genre',p=>p.genre,24],['Stücke',p=>(p.stuecke||[]).join(', '),24],['Tonträger',p=>p.scheiben||1,10],['Exemplare',p=>+p.anzahl||1,10],['Zustand Platte',p=>p.zPlatte,14],['Zustand Hülle',p=>p.zHuelle,14],['Wert',p=>wert(p)||'',10],['Währung',p=>wert(p)?p.waehrung:'',9],['Notiz',p=>p.notiz,24],['Status',p=>p.status!=='ok'?'zu klären':p.pressung==='offen'&&p.kandidaten?.length?'Pressung offen':'',15],['Discogs',p=>linkGilt(p)?`https://www.discogs.com/${p.discogsTyp==='master'?'master':'release'}/${Number(p.discogsId)}`:'',42]];
 const tabelle=()=>[SPALTEN.map(x=>x[0]),...gezeigt.map(p=>SPALTEN.map(x=>x[1](p)??''))];
 /* Text für Tabellen: deutsches Komma, keine Umbrüche, keine versehentlichen Formeln */
 const alsText=(v,i)=>{let t=typeof v==='number'?(SPALTEN[i][0]==='Wert'?v.toFixed(2).replace('.',','):String(v)):String(v).replace(/[\t\r\n]+/g,' ');return/^[=@]/.test(t)?"'"+t:t};
