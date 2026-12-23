@@ -91,7 +91,8 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
     <select id="sortierung" aria-label="Sortierung"><option value="neu">Neueste zuerst</option><option value="kuenstler">Interpret</option><option value="titel">Titel</option><option value="jahr">Jahr</option><option value="wert">Wert</option></select>
   </div>
   <p id="summe" class="klein"></p>
-  <div class="reihe"><button id="vonhand">Von Hand anlegen</button><button id="preise">Preise auffrischen</button></div>
+  <div class="reihe"><button id="vonhand">Von Hand anlegen</button><button id="preise">Preise auffrischen</button><button id="export" aria-expanded="false" aria-controls="exportfeld">Exportieren</button></div>
+  <div id="exportfeld" class="meldung" style="margin-top:10px" hidden><div id="exporttext" style="margin-bottom:10px"></div><div class="reihe"><button class="haupt" id="x-xlsx">Excel</button><button class="haupt" id="x-csv">CSV</button><button class="haupt" id="x-kopie">Zwischenablage</button></div><div id="exportinfo" role="status"></div></div>
   <p id="preisinfo" class="klein" role="status"></p>
   <div id="liste"></div>
   <button id="mehr" hidden>Weitere anzeigen</button>
@@ -117,8 +118,8 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
   <label class="feld"><span>Modell für die Erkennung</span><select id="o-modell"><option value="claude-haiku-5-5">Haiku 5.5 (schnell, günstig)</option><option value="claude-sonnet-5-6">Sonnet 5.6 (genauer)</option></select></label>
   <button id="tontest">Töne anhören</button>
   <h2>Sicherung</h2>
-  <p class="klein">Der Katalog liegt nur auf diesem Gerät. Sichere ihn regelmäßig.</p>
-  <div class="reihe"><button id="sichern" class="haupt">Sicherung speichern</button><button id="csv">Excel-Liste (CSV)</button><button id="laden">Sicherung einlesen</button><input type="file" id="ladedatei" accept=".json,application/json" hidden></div>
+  <p class="klein">Der Katalog liegt nur auf diesem Gerät. Sichere ihn regelmäßig. Eine Liste für Excel gibt es unter „Sammlung“, „Exportieren“.</p>
+  <div class="reihe"><button id="sichern" class="haupt">Sicherung speichern</button><button id="laden">Sicherung einlesen</button><input type="file" id="ladedatei" accept=".json,application/json" hidden></div>
   <p id="sicherinfo" role="status"></p>
   <p class="klein" id="fassung" style="margin-top:28px"></p>
   <p class="klein">Diese Anwendung nutzt die Discogs-API, ist aber weder mit Discogs verbunden noch von Discogs unterstützt. Daten von Discogs.</p>
@@ -158,7 +159,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" integrity="sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB" crossorigin="anonymous"></script>
 <script>
 {
-const VERSION=8;
+const VERSION=9;
 const $=i=>document.getElementById(i);
 const el=(tag,props={},...kinder)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kinder);return e};
 const warte=ms=>new Promise(r=>setTimeout(r,ms));
@@ -547,12 +548,13 @@ const trefferKnopf=(d,fn)=>el('button',{className:'eintrag',onclick:fn},bild({co
 function zeigeLetzte(){const n=[...platten].sort((a,b)=>b.ts-a.ts).slice(0,4);const l=platten.find(p=>p.id===letzteId);
   const a=l?[l,...n.filter(p=>p!==l)].slice(0,4):n;
   $('letzte').replaceChildren(...a.map(zeile),...(a.length?[]:[el('p',{className:'klein',textContent:opt.claude&&opt.discogs?'Noch nichts erfasst.':'Trage zuerst unter Einstellungen die beiden Zugänge ein.'})]))}
-let grenze=80;
+let grenze=80,gezeigt=[];
 function zeigeListe(){const w=norm($('suche').value).split(' ').filter(Boolean),f=$('filter').value,s=$('sortierung').value;
   let r=platten.filter(p=>(!f||p.medium===f||f==='schellack'&&schellack(p)||f==='klaeren'&&p.status==='klaeren'||f==='offen'&&p.pressung==='offen'&&p.medium!=='DVD')&&(!w.length||(t=>w.every(x=>t.includes(x)))(norm([p.kuenstler,p.titel,p.label,p.katnr,p.barcode,p.jahr,p.genre,p.notiz,...(p.stuecke||[]),...Object.values(p.seiten||{})].join(' ')))));
   const key=x=>norm(x).replace(/^(the|die|der|das) /,'');
   r.sort(s==='neu'?(a,b)=>b.ts-a.ts:s==='wert'?(a,b)=>wert(b)-wert(a):s==='jahr'?(a,b)=>(+a.jahr||9999)-(+b.jahr||9999):(a,b)=>key(a[s]).localeCompare(key(b[s]),'de')||(+a.jahr||0)-(+b.jahr||0));
   $('anzahl').textContent=r.length===platten.length?`${platten.length} in der Sammlung`:`${r.length} von ${platten.length}`;
+  gezeigt=r;$('exporttext').textContent=`Exportiert ${r.length===1?'wird der angezeigte Eintrag':`werden die ${r.length} angezeigten Einträge`}, mit Filter und Sortierung wie unten.`;$('exportinfo').textContent='';
   const su={};let nw=0;for(const p of r)if(wert(p)){su[p.waehrung]=(su[p.waehrung]||0)+wert(p)*(+p.anzahl||1);nw++}
   $('summe').textContent=nw?`Geschätzter Wert ${Object.entries(su).map(([c,w])=>geld(w,c)).join(' + ')}, aus ${nw} bewerteten Einträgen.`:'Noch kein Eintrag mit Zustand und Preis.';
   $('liste').replaceChildren(...r.slice(0,grenze).map(zeile));$('mehr').hidden=r.length<=grenze}
@@ -620,9 +622,35 @@ async function gibAus(name,typ,inhalt){const f=new File([inhalt],name,{type:typ}
   if(navigator.canShare?.({files:[f]})&&/iP(hone|ad)/.test(navigator.userAgent)){try{await navigator.share({files:[f]});return true}catch(e){if(e.name==='AbortError')return false}}
   const u=URL.createObjectURL(f);el('a',{href:u,download:name}).click();setTimeout(()=>URL.revokeObjectURL(u),60000);return true}
 $('sichern').onclick=async()=>{if(await gibAus(`Plattenkiste-${tag()}.json`,'application/json',JSON.stringify({plattenkiste:1,platten}))){opt.gesichert=Date.now();optSpeichern();sicherInfo()}};
-$('csv').onclick=()=>{const sp=[['Medium','medium'],['Interpret','kuenstler'],['Titel','titel'],['Jahr','jahr'],['Label','label'],['Katalognummer','katnr'],['Barcode','barcode'],['Land','land'],['Format','format'],['Genre','genre'],['Stücke','stuecke'],['Exemplare','anzahl'],['Tonträger','scheiben'],['Zustand Platte','zPlatte'],['Zustand Hülle','zHuelle'],['Wert','wert'],['Währung','waehrung'],['Notiz','notiz'],['Status','status'],['Discogs','url']];
-  const z=v=>{v=String(v??'');if(/^[=@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
-  gibAus(`Plattenkiste-${tag()}.csv`,'text/csv','\ufeff'+[sp.map(s=>z(s[0])),...platten.map(p=>sp.map(([,k])=>z(k==='url'?p.discogsId?`https://www.discogs.com/${p.discogsTyp}/${p.discogsId}`:'':k==='stuecke'?(p.stuecke||[]).join(', '):k==='wert'?(wert(p)?wert(p).toFixed(2).replace('.',','):''):k==='status'?p.status==='ok'?'':'zu klären':p[k])))].map(r=>r.join(';')).join('\r\n'))};
+/* ---------- Export ---------- */
+const SPALTEN=[['Medium',p=>schellack(p)?'Schellack':p.medium,11],['Interpret',p=>p.kuenstler,26],['Titel',p=>p.titel,34],['Jahr',p=>+p.jahr||p.jahr,7],['Label',p=>p.label,20],['Katalognummer',p=>p.katnr,17],['Barcode',p=>p.barcode,16],['Land',p=>p.land,12],['Format',p=>p.format,26],['Genre',p=>p.genre,24],['Stücke',p=>(p.stuecke||[]).join(', '),24],['Tonträger',p=>p.scheiben||1,10],['Exemplare',p=>+p.anzahl||1,10],['Zustand Platte',p=>p.zPlatte,14],['Zustand Hülle',p=>p.zHuelle,14],['Wert',p=>wert(p)||'',10],['Währung',p=>wert(p)?p.waehrung:'',9],['Notiz',p=>p.notiz,24],['Status',p=>p.status==='ok'?'':'zu klären',11],['Discogs',p=>p.discogsId?`https://www.discogs.com/${p.discogsTyp==='master'?'master':'release'}/${Number(p.discogsId)}`:'',42]];
+const tabelle=()=>[SPALTEN.map(x=>x[0]),...gezeigt.map(p=>SPALTEN.map(x=>x[1](p)??''))];
+/* Text für Tabellen: deutsches Komma, keine Umbrüche, keine versehentlichen Formeln */
+const alsText=(v,i)=>{let t=typeof v==='number'?(SPALTEN[i][0]==='Wert'?v.toFixed(2).replace('.',','):String(v)):String(v).replace(/[\t\r\n]+/g,' ');return/^[=@]/.test(t)?"'"+t:t};
+const html=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const CRC=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^(n>>>1):n>>>1;return n>>>0});
+function zip(dateien){const e=new TextEncoder(),teile=[],verz=[];let pos=0;const d=new Date(),zeit=d.getHours()<<11|d.getMinutes()<<5|d.getSeconds()>>1,tagz=(d.getFullYear()-1980)<<9|(d.getMonth()+1)<<5|d.getDate();
+  const kopf=(sig,felder)=>{const a=new DataView(new ArrayBuffer(4+felder.reduce((x,[b])=>x+b,0)));a.setUint32(0,sig,true);let o=4;for(const[b,v]of felder){b===2?a.setUint16(o,v,true):a.setUint32(o,v,true);o+=b}return new Uint8Array(a.buffer)};
+  for(const[name,inhalt]of dateien){const n=e.encode(name),b=e.encode(inhalt);let c=~0;for(const x of b)c=CRC[(c^x)&255]^(c>>>8);c=~c>>>0;
+    const g=[[2,20],[2,0x800],[2,0],[2,zeit],[2,tagz],[4,c],[4,b.length],[4,b.length],[2,n.length],[2,0]],l=kopf(0x04034b50,g);
+    teile.push(l,n,b);verz.push(kopf(0x02014b50,[[2,20],...g,[2,0],[2,0],[2,0],[4,0],[4,pos]]),n);pos+=l.length+n.length+b.length}
+  const vl=verz.reduce((x,b)=>x+b.length,0);return new Blob([...teile,...verz,kopf(0x06054b50,[[2,0],[2,0],[2,dateien.length],[2,dateien.length],[4,vl],[4,pos],[2,0]])])}
+function excel(){const xml=t=>html(t).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,''),sp=i=>String.fromCharCode(65+i),t=tabelle(),K='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',N='http://schemas.openxmlformats.org/',M=N+'spreadsheetml/2006/main',R=N+'officeDocument/2006/relationships',P=N+'package/2006/';
+  const w=SPALTEN.findIndex(x=>x[0]==='Wert'),zeilen=t.map((z,y)=>`<row r="${y+1}">${z.map((v,i)=>v===''?'':typeof v==='number'?`<c r="${sp(i)}${y+1}"${i===w?' s="2"':''}><v>${v}</v></c>`:`<c r="${sp(i)}${y+1}" t="inlineStr"${y?'':' s="1"'}><is><t xml:space="preserve">${xml(v)}</t></is></c>`).join('')}</row>`).join('');
+  return zip([['[Content_Types].xml',`${K}<Types xmlns="${P}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ['_rels/.rels',`${K}<Relationships xmlns="${P}relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml',`${K}<workbook xmlns="${M}" xmlns:r="${R}"><sheets><sheet name="Plattenkiste" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Plattenkiste!$A$1:$${sp(SPALTEN.length-1)}$${t.length}</definedName></definedNames></workbook>`],
+    ['xl/_rels/workbook.xml.rels',`${K}<Relationships xmlns="${P}relationships"><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml',`${K}<styleSheet xmlns="${M}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFD400"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>`],
+    ['xl/worksheets/sheet1.xml',`${K}<worksheet xmlns="${M}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${SPALTEN.map((x,i)=>`<col min="${i+1}" max="${i+1}" width="${x[2]}" customWidth="1"/>`).join('')}</cols><sheetData>${zeilen}</sheetData><autoFilter ref="A1:${sp(SPALTEN.length-1)}${t.length}"/></worksheet>`]])}
+const exportiere=async(fn,ok)=>{const z=$('exportinfo');if(!gezeigt.length){z.textContent='Hier gibt es gerade nichts zu exportieren.';return}
+  try{z.textContent=await fn()?ok:''}catch(f){z.textContent='Export fehlgeschlagen: '+f.message}z.style.marginTop='10px'};
+$('export').onclick=()=>{const f=$('exportfeld');f.hidden=!f.hidden;$('export').setAttribute('aria-expanded',!f.hidden)};
+$('x-xlsx').onclick=()=>exportiere(()=>gibAus(`Plattenkiste-${tag()}.xlsx`,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',excel()),'Excel-Datei übergeben.');
+$('x-csv').onclick=()=>exportiere(()=>gibAus(`Plattenkiste-${tag()}.csv`,'text/csv','\ufeff'+tabelle().map(z=>z.map((v,i)=>'"'+alsText(v,i).replace(/"/g,'""')+'"').join(';')).join('\r\n')),'CSV-Datei übergeben.');
+$('x-kopie').onclick=()=>exportiere(async()=>{const t=tabelle().map(z=>z.map(alsText)),text=t.map(z=>z.join('\t')).join('\n');
+  const h='<table>'+t.map((z,y)=>'<tr>'+z.map(v=>y?`<td>${html(v)}</td>`:`<th>${html(v)}</th>`).join('')+'</tr>').join('')+'</table>';
+  try{await navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([text],{type:'text/plain'}),'text/html':new Blob([h],{type:'text/html'})})])}catch{await navigator.clipboard.writeText(text)}return true},'In der Zwischenablage. In Excel, Numbers oder eine Mail einfügen.');
 $('laden').onclick=()=>$('ladedatei').click();
 $('ladedatei').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
   try{const j=JSON.parse(await f.text());if(j.plattenkiste!==1||!Array.isArray(j.platten))throw 0;
