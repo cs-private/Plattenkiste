@@ -157,7 +157,7 @@ dialog .kopf{position:sticky;top:0;background:var(--bg);display:flex;justify-con
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js" integrity="sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB" crossorigin="anonymous"></script>
 <script>
 {
-const VERSION=5;
+const VERSION=6;
 const $=i=>document.getElementById(i);
 const el=(tag,props={},...kinder)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kinder);return e};
 const warte=ms=>new Promise(r=>setTimeout(r,ms));
@@ -290,9 +290,10 @@ const ANSAGE=()=>({cover:'Cover zeigen',rueck:'Jetzt die Rückseite zeigen',a:op
 function setze(s,neuesBild=true){
   if(s!=='cover'&&!letzterSatz())s='cover';
   schritt=s;if(neuesBild){pause=false;bewegt=true;zuletzt=s==='cover'?zuletzt:null}
-  $('ansage').textContent=pause?'Fertig ✓':ANSAGE()[s];$('ausloesen').hidden=pause;$('naechste').className=pause?'haupt':'';$('ansage').hidden=!strom;
+  $('ansage').textContent=pause?'Fertig ✓':ANSAGE()[s];$('ausloesen').hidden=pause;$('naechste').className=pause?'haupt':'';$('ansage').hidden=!strom;$('los').hidden=pause;
+  if(pause)$('starttext').textContent='Fertig ✓ Die Kamera ist aus.';else if($('starttext').textContent.startsWith('Fertig'))$('starttext').textContent='Danach Cover in den Rahmen halten.';
   const l=alleSchritte(),i=l.indexOf(s);
-  $('schritte').replaceChildren(...l.map((x,j)=>{const b=el('button',{textContent:NAME()[x],className:pause||i>0&&j<i?'fertig':'',disabled:x!=='cover'&&!letzterSatz(),onclick:()=>{if(!laeuft){tonAn();setze(x)}}});if(j===i&&!pause)b.setAttribute('aria-current','step');return b}));
+  $('schritte').replaceChildren(...l.map((x,j)=>{const b=el('button',{textContent:NAME()[x],className:pause||i>0&&j<i?'fertig':'',disabled:x!=='cover'&&!letzterSatz(),onclick:()=>{if(!laeuft){tonAn();setze(x);if(!strom)starte()}}});if(j===i&&!pause)b.setAttribute('aria-current','step');return b}));
   if(!laeuft)zustand(strom?bereitText():'Kamera aus')}
 /* nächster gewünschter Schritt nach dem angegebenen */
 function weiter(nach,p){
@@ -300,7 +301,7 @@ function weiter(nach,p){
   const l=alleSchritte().filter(x=>x==='cover'||opt.umfang==='alles'||opt.umfang==='rueck'&&x==='rueck');
   const alle=alleSchritte();let n=alle.slice(alle.indexOf(nach)+1).find(x=>l.includes(x))||'cover';
   if(p&&p.medium==='DVD'&&!p.discogsId||nach==='rueck'&&p?.zPlatte)n='cover';
-  bewegt=false;pause=n==='cover'&&opt.halt;setze(n,false);return n}
+  bewegt=false;pause=n==='cover'&&opt.halt;if(pause&&strom)stoppe();setze(n,false);return n}
 const sagWeiter=(t,n)=>sprich([t,n==='cover'?(opt.halt?'Fertig':'Fertig. Nächste.'):ANSAGE()[n]].filter(Boolean).join('. '));
 
 async function verarbeite(auf){
@@ -370,7 +371,7 @@ async function zustandAufnehmen(z,p,seite){
 async function fertig(p,text,auswahl,nach){
   const bekannt=platten.some(x=>x.id===p.id),d=!bekannt&&p.status==='ok'&&vorhanden(p);
   if(d){ton(TON.doppelt);sprich('Schon vorhanden: '+d.titel);weiter('b');
-    melde(`Schon in der Sammlung: ${d.kuenstler} – ${d.titel}`,el('button',{textContent:'Zweites Exemplar zählen',onclick:async()=>{await sichernSatz({...d,anzahl:(+d.anzahl||1)+1});ton(TON.ok);melde('');zeigeLetzte()}}),el('button',{textContent:'Als andere Ausgabe speichern',onclick:async()=>{await sichernSatz(await holePreise(p));letzteId=p.id;ton(TON.ok);melde('');zeigeLetzte();weiter('cover',p)}}),el('button',{textContent:'Vorhandene ergänzen',onclick:()=>ergaenze(d,d.pressung==='genau'?'a':'rueck')}));return}
+    melde(`Schon in der Sammlung: ${d.kuenstler} – ${d.titel}`,el('button',{textContent:'Zweites Exemplar zählen',onclick:async()=>{await sichernSatz({...d,anzahl:(+d.anzahl||1)+1});ton(TON.ok);melde('');zeigeLetzte()}}),el('button',{textContent:'Als andere Ausgabe speichern',onclick:async()=>{await sichernSatz(await holePreise(p));letzteId=p.id;ton(TON.ok);melde('');zeigeLetzte();if(weiter('cover',p)!=='cover'&&!strom)starte()}}),el('button',{textContent:'Vorhandene ergänzen',onclick:()=>ergaenze(d,d.pressung==='genau'?'a':'rueck')}));return}
   if(p.pressung==='genau'){zustand('Marktpreise werden geholt …');await holePreise(p)}
   await sichernSatz(p);letzteId=p.id;zeigeLetzte();
   const sagen=nach==='cover'||!bekannt?`${/^various/i.test(p.kuenstler)?'':p.kuenstler+', '}${p.titel}`:p.pressung==='genau'?'Pressung bestimmt':'Pressung offen';
@@ -424,7 +425,9 @@ async function nimmAuf(auto){
     zuletzt=szene();bewegt=false;ruhig=0;wartetSeit=0;ton(TON.klick);stelleEin(c,auto,zuletzt)}finally{nimmt=false}}
 function stelleEin(c,auto,sz){if(laeuft)return;pause=false;$('ausloesen').hidden=false;$('naechste').className='';const g=male(c,1400,true),k=male(c,220,true);melde('');
   arbeite({barcode:liesBarcode(c),jpeg:g.toDataURL('image/jpeg',.85),klein:k.toDataURL('image/jpeg',.7),auto,szene:sz})}
-async function starte(){
+let holt=false;
+async function starte(){if(holt)return;holt=true;try{await holeKamera()}finally{holt=false}}
+async function holeKamera(){
   tonAn();
   try{strom=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440}},audio:false})}
   catch(f){$('starttext').textContent=f?.name==='NotAllowedError'?'Kein Kamerazugriff. Bitte in den Safari-Einstellungen für diese Seite erlauben.':'Keine Kamera verfügbar. „Foto wählen“ funktioniert trotzdem.';return}
@@ -518,7 +521,7 @@ function seite(n){for(const s of['scan','liste','einst'])$('s-'+s).hidden=s!==n;
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>seite(b.dataset.s));
 const medien=()=>document.querySelectorAll('#medien button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===opt.medium));
 document.querySelectorAll('#medien button').forEach(b=>b.onclick=()=>{opt.medium=b.dataset.m;optSpeichern();medien();setze('cover')});
-$('los').onclick=starte;$('naechste').onclick=()=>{tonAn();if(laeuft){danachCover=true;zustand('Danach geht es mit der nächsten weiter …')}else{melde('');setze('cover')}};$('ausloesen').onclick=()=>{tonAn();nimmAuf(false)};
+$('los').onclick=starte;$('naechste').onclick=()=>{tonAn();if(laeuft){danachCover=true;zustand('Danach geht es mit der nächsten weiter …')}else{melde('');setze('cover');if(!strom)starte()}};$('ausloesen').onclick=()=>{tonAn();nimmAuf(false)};
 $('foto').onclick=()=>{tonAn();$('datei').click()};
 $('datei').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const i=new Image(),u=URL.createObjectURL(f);i.src=u;try{await i.decode();stelleEin(male(i,1600,true),false)}catch{melde('Das Foto ließ sich nicht öffnen.')}URL.revokeObjectURL(u)};
 $('suche').oninput=$('filter').onchange=$('sortierung').onchange=()=>{grenze=80;zeigeListe()};
